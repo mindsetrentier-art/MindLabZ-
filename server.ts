@@ -1547,10 +1547,310 @@ ${classicCatalogText}
     }
   });
 
-  // 5. Real-time GPS Location Reverse Geocoding, Weather & Google Maps Grounding
-  app.post("/api/location-telemetry", async (req, res) => {
+  // 5. Real-time Google Maps Platform Geolocation, Geocoding v4 & Precision Weather/Air/Pollen Proxy
+  const GMP_SOLUTION_ID = "gmp_mcp_codeassist_v1_aistudio";
+
+  function getGoogleMapsApiKey(): string {
+    return (
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      process.env.GOOGLE_MAPS_API_KEY ||
+      ""
+    ).trim();
+  }
+
+  function isGmpQuotaResponse(status: number, body: any): boolean {
+    if (status === 429) return true;
+    const raw = JSON.stringify(body || {});
+    return /RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|QuotaExceeded/i.test(raw);
+  }
+
+  function mapGoogleConditionToWmo(conditionType?: string | null): number {
+    const normalized = String(conditionType || "").toUpperCase().trim();
+    if (!normalized) return 1;
+    if (normalized === "CLEAR") return 0;
+    if (normalized === "MOSTLY_CLEAR") return 1;
+    if (normalized === "PARTLY_CLOUDY") return 2;
+    if (normalized === "MOSTLY_CLOUDY" || normalized === "CLOUDY") return 3;
+    if (normalized.includes("FOG") || normalized.includes("MIST") || normalized.includes("HAZE")) return 45;
+    if (normalized.includes("THUNDER") || normalized.includes("STORM") || normalized.includes("HAIL")) return 95;
+    if (
+      normalized.includes("SNOW") ||
+      normalized.includes("SLEET") ||
+      normalized.includes("FLURR") ||
+      normalized.includes("BLIZZARD") ||
+      normalized.includes("ICE")
+    ) {
+      return 73;
+    }
+    if (
+      normalized.includes("RAIN") ||
+      normalized.includes("SHOWER") ||
+      normalized.includes("DRIZZLE")
+    ) {
+      return normalized.includes("HEAVY") ? 65 : 61;
+    }
+    if (normalized === "WINDY" || normalized === "BREEZY") return 2;
+    return 1;
+  }
+
+  async function gmpFetchJson(
+    url: string,
+    init: RequestInit = {}
+  ): Promise<{ ok: boolean; status: number; data: any; quotaExceeded: boolean }> {
     try {
-      const { latitude, longitude, includeMapsGrounding = false } = req.body || {};
+      const headers = new Headers(init.headers || {});
+      headers.set("X-Goog-Maps-Solution-ID", GMP_SOLUTION_ID);
+      const response = await fetch(url, { ...init, headers });
+      let data: any = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      const quotaExceeded = isGmpQuotaResponse(response.status, data);
+      return {
+        ok: response.ok,
+        status: response.status,
+        data,
+        quotaExceeded,
+      };
+    } catch {
+      return { ok: false, status: 0, data: null, quotaExceeded: false };
+    }
+  }
+
+  function extractAddressComponent(components: any[], targetType: string): string {
+    if (!Array.isArray(components)) return "";
+    const found = components.find(
+      (c) => Array.isArray(c?.types) && c.types.includes(targetType)
+    );
+    return found?.longText || found?.long_name || "";
+  }
+
+  function formatDisplayHour(displayDateTime: any, isoFallback?: string): string {
+    if (displayDateTime && typeof displayDateTime.hours === "number") {
+      return `${String(displayDateTime.hours).padStart(2, "0")}h`;
+    }
+    if (isoFallback) {
+      const d = new Date(isoFallback);
+      if (!Number.isNaN(d.getTime())) {
+        return `${String(d.getHours()).padStart(2, "0")}h`;
+      }
+    }
+    return "--h";
+  }
+
+  function formatDayDateIso(displayDate: any): string {
+    if (!displayDate) return "";
+    const y = String(displayDate.year || new Date().getFullYear());
+    const m = String(displayDate.month || 1).padStart(2, "0");
+    const d = String(displayDate.day || 1).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  app.post("/api/maps/geolocate", async (req, res) => {
+    const apiKey = getGoogleMapsApiKey();
+    let quotaExceeded = false;
+
+    if (apiKey) {
+      const gRes = await gmpFetchJson(
+        `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            considerIp: true,
+            ...(req.body && typeof req.body === "object" ? req.body : {}),
+          }),
+        }
+      );
+      if (gRes.quotaExceeded) quotaExceeded = true;
+      if (gRes.ok && gRes.data?.location) {
+        return res.json({
+          latitude: Number(gRes.data.location.lat),
+          longitude: Number(gRes.data.location.lng),
+          accuracy: typeof gRes.data.accuracy === "number" ? Math.round(gRes.data.accuracy) : null,
+          source: "google-geolocation",
+          quotaExceeded,
+        });
+      }
+    }
+
+    try {
+      const ipRes = await fetch("https://get.geojs.io/v1/ip/geo.json");
+      if (ipRes.ok) {
+        const ipData: any = await ipRes.json();
+        const lat = parseFloat(ipData.latitude);
+        const lon = parseFloat(ipData.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          return res.json({
+            latitude: lat,
+            longitude: lon,
+            accuracy: null,
+            source: "network-geo",
+            quotaExceeded,
+          });
+        }
+      }
+    } catch {
+      // ignore IP fallback failure
+    }
+
+    return res.json({
+      latitude: 48.8566,
+      longitude: 2.3522,
+      accuracy: null,
+      source: "network-geo",
+      quotaExceeded,
+    });
+  });
+
+  app.get("/api/maps/geocode", async (req, res) => {
+    const apiKey = getGoogleMapsApiKey();
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
+    const lng = req.query.lng !== undefined ? Number(req.query.lng) : NaN;
+    const address = typeof req.query.address === "string" ? req.query.address.trim() : "";
+    let quotaExceeded = false;
+
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      if (apiKey) {
+        const url = new URL("https://geocode.googleapis.com/v4/geocode/location");
+        url.searchParams.set("location.latitude", String(lat));
+        url.searchParams.set("location.longitude", String(lng));
+        url.searchParams.set("languageCode", "fr");
+
+        const gRes = await gmpFetchJson(url.toString(), {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask":
+              "results.placeId,results.formattedAddress,results.addressComponents,results.location,plusCode",
+          },
+        });
+        if (gRes.quotaExceeded) quotaExceeded = true;
+        if (gRes.ok && Array.isArray(gRes.data?.results) && gRes.data.results.length > 0) {
+          const best = gRes.data.results[0];
+          const comps = best.addressComponents || [];
+          const locality =
+            extractAddressComponent(comps, "locality") ||
+            extractAddressComponent(comps, "sublocality") ||
+            extractAddressComponent(comps, "postal_town");
+          const city =
+            extractAddressComponent(comps, "locality") ||
+            extractAddressComponent(comps, "administrative_area_level_2") ||
+            extractAddressComponent(comps, "administrative_area_level_1") ||
+            locality;
+          const country = extractAddressComponent(comps, "country");
+          return res.json({
+            provider: "google-geocoding-v4",
+            placeId: best.placeId || "",
+            formattedAddress: best.formattedAddress || "",
+            locality,
+            city,
+            country,
+            plusCode: gRes.data?.plusCode?.compoundCode || gRes.data?.plusCode?.globalCode || "",
+            latitude: Number(best.location?.latitude ?? lat),
+            longitude: Number(best.location?.longitude ?? lng),
+            quotaExceeded,
+          });
+        }
+      }
+
+      try {
+        const bdc = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=fr`
+        );
+        if (bdc.ok) {
+          const g: any = await bdc.json();
+          return res.json({
+            provider: "bigdatacloud",
+            placeId: "",
+            formattedAddress: [g.locality || g.city, g.principalSubdivision, g.countryName]
+              .filter(Boolean)
+              .join(", "),
+            locality: g.locality || g.city || "",
+            city: g.city || g.locality || g.principalSubdivision || "",
+            country: g.countryName || "",
+            plusCode: "",
+            latitude: lat,
+            longitude: lng,
+            quotaExceeded,
+          });
+        }
+      } catch {
+        // ignore fallback error
+      }
+    }
+
+    if (address) {
+      if (apiKey) {
+        const encoded = encodeURIComponent(address);
+        const url = new URL(`https://geocode.googleapis.com/v4/geocode/address/${encoded}`);
+        url.searchParams.set("languageCode", "fr");
+        const gRes = await gmpFetchJson(url.toString(), {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask":
+              "results.placeId,results.location,results.formattedAddress,results.addressComponents",
+          },
+        });
+        if (gRes.quotaExceeded) quotaExceeded = true;
+        if (gRes.ok && Array.isArray(gRes.data?.results) && gRes.data.results.length > 0) {
+          const mapped = gRes.data.results.map((r: any) => {
+            const comps = r.addressComponents || [];
+            return {
+              placeId: r.placeId || "",
+              formattedAddress: r.formattedAddress || "",
+              city:
+                extractAddressComponent(comps, "locality") ||
+                extractAddressComponent(comps, "administrative_area_level_1") ||
+                r.formattedAddress,
+              country: extractAddressComponent(comps, "country"),
+              latitude: Number(r.location?.latitude),
+              longitude: Number(r.location?.longitude),
+            };
+          });
+          return res.json({ provider: "google-geocoding-v4", results: mapped, quotaExceeded });
+        }
+      }
+
+      try {
+        const omRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(address)}&count=6&language=fr&format=json`
+        );
+        if (omRes.ok) {
+          const omJson: any = await omRes.json();
+          const results = Array.isArray(omJson.results)
+            ? omJson.results.map((item: any) => ({
+                placeId: "",
+                formattedAddress: [item.name, item.admin1, item.country].filter(Boolean).join(", "),
+                city: item.name,
+                country: item.country || "",
+                latitude: Number(item.latitude),
+                longitude: Number(item.longitude),
+              }))
+            : [];
+          return res.json({ provider: "open-meteo-geocoding", results, quotaExceeded });
+        }
+      } catch {
+        // ignore fallback error
+      }
+    }
+
+    return res.status(400).json({ error: "Provide valid lat & lng or address", quotaExceeded });
+  });
+
+  async function handleMapsWeatherTelemetry(req: express.Request, res: express.Response) {
+    try {
+      const {
+        latitude,
+        longitude,
+        includeMapsGrounding = false,
+        includeFullForecast = true,
+      } = req.body || {};
       const lat = Number(latitude);
       const lon = Number(longitude);
 
@@ -1558,21 +1858,580 @@ ${classicCatalogText}
         return res.status(400).json({ error: "Valid latitude and longitude are required" });
       }
 
-      // Parallel fetch: Open-Meteo 7-day weather + Air Quality/Pollution/Pollen + Reverse Geocoding
-      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_probability_max,uv_index_max&timezone=auto`;
-      const airQualityUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,us_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,sulphur_dioxide,alder_pollen,birch_pollen,grass_pollen,olive_pollen,ragweed_pollen,mugwort_pollen&timezone=auto`;
+      const apiKey = getGoogleMapsApiKey();
+      let quotaExceeded = false;
+      const providersUsed: string[] = [];
+
+      // Prepare Google Maps Platform Weather, Air Quality, Pollen & Geocoding v4 URLs
+      const gCurrentPromise = apiKey
+        ? gmpFetchJson(
+            `https://weather.googleapis.com/v1/currentConditions:lookup?key=${encodeURIComponent(apiKey)}&location.latitude=${lat}&location.longitude=${lon}&unitsSystem=METRIC`
+          )
+        : Promise.resolve(null);
+
+      const gHourlyPromise =
+        apiKey && includeFullForecast
+          ? gmpFetchJson(
+              `https://weather.googleapis.com/v1/forecast/hours:lookup?key=${encodeURIComponent(apiKey)}&location.latitude=${lat}&location.longitude=${lon}&hours=24&pageSize=24&unitsSystem=METRIC`
+            )
+          : Promise.resolve(null);
+
+      const gDailyPromise = apiKey
+        ? gmpFetchJson(
+            `https://weather.googleapis.com/v1/forecast/days:lookup?key=${encodeURIComponent(apiKey)}&location.latitude=${lat}&location.longitude=${lon}&days=10&pageSize=10&unitsSystem=METRIC`
+          )
+        : Promise.resolve(null);
+
+      const gAlertsPromise = apiKey
+        ? gmpFetchJson(
+            `https://weather.googleapis.com/v1/publicAlerts:lookup?key=${encodeURIComponent(apiKey)}&location.latitude=${lat}&location.longitude=${lon}&languageCode=fr`
+          )
+        : Promise.resolve(null);
+
+      const gAirPromise = apiKey
+        ? gmpFetchJson(
+            `https://airquality.googleapis.com/v1/currentConditions:lookup?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                universalAqi: true,
+                location: { latitude: lat, longitude: lon },
+                extraComputations: [
+                  "HEALTH_RECOMMENDATIONS",
+                  "DOMINANT_POLLUTANT_CONCENTRATION",
+                  "POLLUTANT_CONCENTRATION",
+                  "LOCAL_AQI",
+                ],
+                languageCode: "fr",
+              }),
+            }
+          )
+        : Promise.resolve(null);
+
+      const gPollenPromise = apiKey
+        ? gmpFetchJson(
+            `https://pollen.googleapis.com/v1/forecast:lookup?key=${encodeURIComponent(apiKey)}&location.latitude=${lat}&location.longitude=${lon}&days=5&pageSize=5&languageCode=fr&plantsDescription=true`
+          )
+        : Promise.resolve(null);
+
+      const gGeocodePromise = apiKey
+        ? gmpFetchJson(
+            `https://geocode.googleapis.com/v4/geocode/location?location.latitude=${lat}&location.longitude=${lon}&languageCode=fr`,
+            {
+              method: "GET",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": apiKey,
+                "X-Goog-FieldMask":
+                  "results.placeId,results.formattedAddress,results.addressComponents,results.location,plusCode",
+              },
+            }
+          )
+        : Promise.resolve(null);
+
+      // Open-Meteo + BigDataCloud resilience fallback in parallel
+      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,surface_pressure,cloud_cover&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,relative_humidity_2m,uv_index,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,wind_speed_10m_max,wind_gusts_10m_max,precipitation_probability_max,precipitation_sum,uv_index_max,relative_humidity_2m_mean,sunrise,sunset&forecast_days=10&timezone=auto`;
+      const airQualityUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,us_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide,alder_pollen,birch_pollen,grass_pollen,olive_pollen,ragweed_pollen,mugwort_pollen&timezone=auto`;
       const geoUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=fr`;
 
-      const [weatherResp, airResp, geoResp] = await Promise.allSettled([
-        fetch(weatherUrl).then((r) => (r.ok ? r.json() : null)),
-        fetch(airQualityUrl).then((r) => (r.ok ? r.json() : null)),
-        fetch(geoUrl).then((r) => (r.ok ? r.json() : null)),
+      const [
+        gCurrentRes,
+        gHourlyRes,
+        gDailyRes,
+        gAlertsRes,
+        gAirRes,
+        gPollenRes,
+        gGeoRes,
+        omWeatherResp,
+        omAirResp,
+        bdcGeoResp,
+      ] = await Promise.all([
+        gCurrentPromise,
+        gHourlyPromise,
+        gDailyPromise,
+        gAlertsPromise,
+        gAirPromise,
+        gPollenPromise,
+        gGeocodePromise,
+        fetch(weatherUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(airQualityUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(geoUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
 
-      const weatherData = weatherResp.status === "fulfilled" ? weatherResp.value : null;
-      const airData = airResp.status === "fulfilled" ? airResp.value : null;
-      const geoData = geoResp.status === "fulfilled" ? geoResp.value : null;
+      for (const r of [gCurrentRes, gHourlyRes, gDailyRes, gAlertsRes, gAirRes, gPollenRes, gGeocodeResFallbackSafe(gGeoRes)]) {
+        if (r && r.quotaExceeded) quotaExceeded = true;
+      }
 
+      // Helper function avoids TS complaint on optional variable
+      function gGeocodePromiseResult(val: any) {
+        return val;
+      }
+      function gGeocodeResFallbackSafe(val: any) {
+        return gGeocodePromiseResult(val);
+      }
+
+      // 1. Build Precision Current Weather (Google Weather primary -> Open-Meteo fallback)
+      const gCur = gCurrentRes?.ok ? gCurrentRes.data : null;
+      const omCur = omWeatherResp?.current || null;
+      let precisionCurrent: any = null;
+
+      if (gCur && typeof gCur.temperature?.degrees === "number") {
+        providersUsed.push("Google Weather API");
+        const wmo = mapGoogleConditionToWmo(gCur.weatherCondition?.type);
+        precisionCurrent = {
+          provider: "google-weather",
+          temperature: Number(gCur.temperature.degrees),
+          feelsLike: Number(gCur.feelsLikeTemperature?.degrees ?? gCur.temperature.degrees),
+          dewPoint: typeof gCur.dewPoint?.degrees === "number" ? Number(gCur.dewPoint.degrees) : null,
+          humidity: Number(gCur.relativeHumidity ?? omCur?.relative_humidity_2m ?? 50),
+          uvIndex: typeof gCur.uvIndex === "number" ? Number(gCur.uvIndex) : null,
+          windSpeed: Math.round(Number(gCur.wind?.speed?.value ?? omCur?.wind_speed_10m ?? 0)),
+          windGust: typeof gCur.wind?.gust?.value === "number" ? Math.round(gCur.wind.gust.value) : null,
+          windDirectionDeg:
+            typeof gCur.wind?.direction?.degrees === "number" ? Number(gCur.wind.direction.degrees) : null,
+          windCardinal: gCur.wind?.direction?.cardinal || null,
+          pressureMb:
+            typeof gCur.airPressure?.meanSeaLevelMillibars === "number"
+              ? Math.round(gCur.airPressure.meanSeaLevelMillibars)
+              : null,
+          visibilityKm:
+            typeof gCur.visibility?.distance === "number" ? Number(gCur.visibility.distance) : null,
+          cloudCover: typeof gCur.cloudCover === "number" ? Number(gCur.cloudCover) : null,
+          precipitationPercent: Number(gCur.precipitation?.probability?.percent ?? 0),
+          precipitationMm: Number(gCur.precipitation?.qpf?.quantity ?? 0),
+          thunderstormProbability:
+            typeof gCur.thunderstormProbability === "number" ? Number(gCur.thunderstormProbability) : null,
+          isDay: gCur.isDaytime !== undefined ? Boolean(gCur.isDaytime) : Boolean(omCur?.is_day ?? 1),
+          conditionType: gCur.weatherCondition?.type || "CLEAR",
+          conditionText: gCur.weatherCondition?.description?.text || "",
+          iconBaseUri: gCur.weatherCondition?.iconBaseUri || null,
+          weatherCode: wmo,
+          history24h: gCur.currentConditionsHistory
+            ? {
+                maxTemp: gCur.currentConditionsHistory.maxTemperature?.degrees ?? null,
+                minTemp: gCur.currentConditionsHistory.minTemperature?.degrees ?? null,
+                tempChange: gCur.currentConditionsHistory.temperatureChange?.degrees ?? null,
+                qpfMm: gCur.currentConditionsHistory.qpf?.quantity ?? null,
+              }
+            : undefined,
+          timeZoneId: gCur.timeZone?.id || omWeatherResp?.timezone || undefined,
+          observedAt: gCur.currentTime || undefined,
+        };
+      } else if (omCur) {
+        providersUsed.push("Open-Meteo");
+        precisionCurrent = {
+          provider: "open-meteo",
+          temperature: Number(omCur.temperature_2m ?? 18),
+          feelsLike: Number(omCur.apparent_temperature ?? omCur.temperature_2m ?? 18),
+          dewPoint: null,
+          humidity: Number(omCur.relative_humidity_2m ?? 55),
+          uvIndex: null,
+          windSpeed: Math.round(Number(omCur.wind_speed_10m ?? 8)),
+          windGust: typeof omCur.wind_gusts_10m === "number" ? Math.round(omCur.wind_gusts_10m) : null,
+          windDirectionDeg:
+            typeof omCur.wind_direction_10m === "number" ? Number(omCur.wind_direction_10m) : null,
+          windCardinal: null,
+          pressureMb:
+            typeof omCur.surface_pressure === "number" ? Math.round(omCur.surface_pressure) : null,
+          visibilityKm: null,
+          cloudCover: typeof omCur.cloud_cover === "number" ? Number(omCur.cloud_cover) : null,
+          precipitationPercent: 0,
+          precipitationMm: Number(omCur.precipitation ?? 0),
+          thunderstormProbability: null,
+          isDay: Boolean(omCur.is_day ?? 1),
+          conditionType: "OPEN_METEO",
+          conditionText: "",
+          iconBaseUri: null,
+          weatherCode: Number(omCur.weather_code ?? 0),
+          timeZoneId: omWeatherResp?.timezone || undefined,
+        };
+      }
+
+      // 2. Build 24h Hourly Forecast (Google Hourly primary -> Open-Meteo hourly fallback)
+      let hourlyList: any[] = [];
+      const gHours = gHourlyRes?.ok ? gHourlyRes.data?.forecastHours : null;
+      if (Array.isArray(gHours) && gHours.length > 0) {
+        hourlyList = gHours.slice(0, 24).map((h: any) => ({
+          startTime: h.interval?.startTime || "",
+          hourLabel: formatDisplayHour(h.displayDateTime, h.interval?.startTime),
+          temperature: Number(h.temperature?.degrees ?? 0),
+          feelsLike: Number(h.feelsLikeTemperature?.degrees ?? h.temperature?.degrees ?? 0),
+          precipitationPercent: Number(h.precipitation?.probability?.percent ?? 0),
+          precipitationMm: Number(h.precipitation?.qpf?.quantity ?? 0),
+          windSpeed: Math.round(Number(h.wind?.speed?.value ?? 0)),
+          windGust: typeof h.wind?.gust?.value === "number" ? Math.round(h.wind.gust.value) : null,
+          humidity: Number(h.relativeHumidity ?? 50),
+          uvIndex: typeof h.uvIndex === "number" ? Number(h.uvIndex) : null,
+          cloudCover: typeof h.cloudCover === "number" ? Number(h.cloudCover) : null,
+          isDay: h.isDaytime !== undefined ? Boolean(h.isDaytime) : true,
+          conditionType: h.weatherCondition?.type || "CLEAR",
+          conditionText: h.weatherCondition?.description?.text || "",
+          iconBaseUri: h.weatherCondition?.iconBaseUri || null,
+          weatherCode: mapGoogleConditionToWmo(h.weatherCondition?.type),
+        }));
+      } else if (omWeatherResp?.hourly && Array.isArray(omWeatherResp.hourly.time)) {
+        const omH = omWeatherResp.hourly;
+        const nowMs = Date.now() - 45 * 60 * 1000;
+        let startIdx = omH.time.findIndex((t: string) => new Date(t).getTime() >= nowMs);
+        if (startIdx < 0) startIdx = 0;
+        hourlyList = omH.time.slice(startIdx, startIdx + 24).map((t: string, offset: number) => {
+          const i = startIdx + offset;
+          const dt = new Date(t);
+          return {
+            startTime: t,
+            hourLabel: `${String(dt.getHours()).padStart(2, "0")}h`,
+            temperature: Number(omH.temperature_2m?.[i] ?? 18),
+            feelsLike: Number(omH.apparent_temperature?.[i] ?? omH.temperature_2m?.[i] ?? 18),
+            precipitationPercent: Number(omH.precipitation_probability?.[i] ?? 0),
+            precipitationMm: Number(omH.precipitation?.[i] ?? 0),
+            windSpeed: Math.round(Number(omH.wind_speed_10m?.[i] ?? 10)),
+            windGust: null,
+            humidity: Number(omH.relative_humidity_2m?.[i] ?? 50),
+            uvIndex: typeof omH.uv_index?.[i] === "number" ? Number(omH.uv_index[i]) : null,
+            cloudCover: null,
+            isDay: Boolean(omH.is_day?.[i] ?? 1),
+            conditionType: "OPEN_METEO",
+            conditionText: "",
+            iconBaseUri: null,
+            weatherCode: Number(omH.weather_code?.[i] ?? 0),
+          };
+        });
+      }
+
+      // 3. Build 10-Day Precision Daily Forecast (Google Daily primary -> Open-Meteo daily fallback)
+      let precisionDaily: any[] = [];
+      let compatibleDaily: any = omWeatherResp?.daily || null;
+      const gDays = gDailyRes?.ok ? gDailyRes.data?.forecastDays : null;
+
+      if (Array.isArray(gDays) && gDays.length > 0) {
+        precisionDaily = gDays.slice(0, 10).map((d: any, idx: number) => {
+          const iso = formatDayDateIso(d.displayDate);
+          const dateObj = iso ? new Date(`${iso}T12:00:00`) : new Date();
+          let dayLabel = dateObj.toLocaleDateString("fr-FR", { weekday: "short" });
+          if (idx === 0) dayLabel = "Aujourd'hui";
+          else if (idx === 1) dayLabel = "Demain";
+
+          const dayCond = d.daytimeForecast?.weatherCondition;
+          const nightCond = d.nighttimeForecast?.weatherCondition;
+          const wmo = mapGoogleConditionToWmo(dayCond?.type || nightCond?.type);
+
+          return {
+            date: iso,
+            dayLabel: dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1),
+            shortDate: dateObj.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" }),
+            weatherCode: wmo,
+            tempMax: Number(d.maxTemperature?.degrees ?? 20),
+            tempMin: Number(d.minTemperature?.degrees ?? 10),
+            feelsLikeMax:
+              typeof d.feelsLikeMaxTemperature?.degrees === "number"
+                ? Number(d.feelsLikeMaxTemperature.degrees)
+                : null,
+            feelsLikeMin:
+              typeof d.feelsLikeMinTemperature?.degrees === "number"
+                ? Number(d.feelsLikeMinTemperature.degrees)
+                : null,
+            conditionText: dayCond?.description?.text || null,
+            iconBaseUri: dayCond?.iconBaseUri || null,
+            precipitationProbability: Math.round(
+              Number(d.daytimeForecast?.precipitation?.probability?.percent ?? 0)
+            ),
+            precipitationMm: Number(d.daytimeForecast?.precipitation?.qpf?.quantity ?? 0),
+            windSpeedMax: Math.round(Number(d.daytimeForecast?.wind?.speed?.value ?? 10)),
+            windGustMax:
+              typeof d.daytimeForecast?.wind?.gust?.value === "number"
+                ? Math.round(d.daytimeForecast.wind.gust.value)
+                : null,
+            uvIndex:
+              typeof d.daytimeForecast?.uvIndex === "number"
+                ? Number(d.daytimeForecast.uvIndex)
+                : undefined,
+            humidity: (() => {
+              const dayHum = d.daytimeForecast?.relativeHumidity;
+              const nightHum = d.nighttimeForecast?.relativeHumidity;
+              if (typeof dayHum === "number" && typeof nightHum === "number") {
+                return Math.round((dayHum + nightHum) / 2);
+              }
+              if (typeof dayHum === "number") return Math.round(dayHum);
+              if (typeof nightHum === "number") return Math.round(nightHum);
+              const omMean = omWeatherResp?.daily?.relative_humidity_2m_mean?.[idx];
+              return typeof omMean === "number" ? Math.round(omMean) : null;
+            })(),
+            cloudCover:
+              typeof d.daytimeForecast?.cloudCover === "number"
+                ? Number(d.daytimeForecast.cloudCover)
+                : null,
+            sunriseTime: d.sunEvents?.sunriseTime || null,
+            sunsetTime: d.sunEvents?.sunsetTime || null,
+            moonPhase: d.moonEvents?.moonPhase || null,
+            nightConditionText: nightCond?.description?.text || null,
+            nightIconBaseUri: nightCond?.iconBaseUri || null,
+            nightPrecipitationProbability:
+              typeof d.nighttimeForecast?.precipitation?.probability?.percent === "number"
+                ? Math.round(d.nighttimeForecast.precipitation.probability.percent)
+                : null,
+          };
+        });
+
+        compatibleDaily = {
+          time: precisionDaily.map((d) => d.date),
+          weather_code: precisionDaily.map((d) => d.weatherCode),
+          temperature_2m_max: precisionDaily.map((d) => d.tempMax),
+          temperature_2m_min: precisionDaily.map((d) => d.tempMin),
+          wind_speed_10m_max: precisionDaily.map((d) => d.windSpeedMax),
+          precipitation_probability_max: precisionDaily.map((d) => d.precipitationProbability),
+          uv_index_max: precisionDaily.map((d) => d.uvIndex ?? 0),
+        };
+      } else if (omWeatherResp?.daily && Array.isArray(omWeatherResp.daily.time)) {
+        const omD = omWeatherResp.daily;
+        precisionDaily = omD.time.slice(0, 10).map((iso: string, idx: number) => {
+          const dateObj = new Date(`${iso}T12:00:00`);
+          let dayLabel = dateObj.toLocaleDateString("fr-FR", { weekday: "short" });
+          if (idx === 0) dayLabel = "Aujourd'hui";
+          else if (idx === 1) dayLabel = "Demain";
+          return {
+            date: iso,
+            dayLabel: dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1),
+            shortDate: dateObj.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" }),
+            weatherCode: Number(omD.weather_code?.[idx] ?? 0),
+            tempMax: Number(omD.temperature_2m_max?.[idx] ?? 20),
+            tempMin: Number(omD.temperature_2m_min?.[idx] ?? 10),
+            feelsLikeMax: omD.apparent_temperature_max?.[idx] ?? null,
+            feelsLikeMin: omD.apparent_temperature_min?.[idx] ?? null,
+            conditionText: null,
+            iconBaseUri: null,
+            precipitationProbability: Math.round(Number(omD.precipitation_probability_max?.[idx] ?? 0)),
+            precipitationMm: Number(omD.precipitation_sum?.[idx] ?? 0),
+            windSpeedMax: Math.round(Number(omD.wind_speed_10m_max?.[idx] ?? 10)),
+            windGustMax:
+              typeof omD.wind_gusts_10m_max?.[idx] === "number"
+                ? Math.round(omD.wind_gusts_10m_max[idx])
+                : null,
+            uvIndex: typeof omD.uv_index_max?.[idx] === "number" ? Number(omD.uv_index_max[idx]) : undefined,
+            humidity:
+              typeof omD.relative_humidity_2m_mean?.[idx] === "number"
+                ? Math.round(omD.relative_humidity_2m_mean[idx])
+                : null,
+            cloudCover: null,
+            sunriseTime: omD.sunrise?.[idx] || null,
+            sunsetTime: omD.sunset?.[idx] || null,
+            moonPhase: null,
+            nightConditionText: null,
+            nightIconBaseUri: null,
+            nightPrecipitationProbability: null,
+          };
+        });
+      }
+
+      // 4. Build Real-Time Public Weather Alerts (Google Public Alerts API)
+      const alertsList: any[] = [];
+      if (gAlertsRes?.ok && Array.isArray(gAlertsRes.data?.weatherAlerts)) {
+        for (const a of gAlertsRes.data.weatherAlerts) {
+          alertsList.push({
+            alertId: a.alertId || `${a.eventType || "ALERT"}_${a.startTime || Date.now()}`,
+            title: a.alertTitle?.text || a.eventType || "Alerte météorologique",
+            eventType: a.eventType || "WEATHER_ALERT",
+            areaName: a.areaName || "",
+            description: a.description || "",
+            severity: a.severity || "UNKNOWN",
+            urgency: a.urgency || "UNKNOWN",
+            certainty: a.certainty || "UNKNOWN",
+            instruction: Array.isArray(a.instruction) ? a.instruction : [],
+            startTime: a.startTime || null,
+            expirationTime: a.expirationTime || null,
+            dataSource: {
+              publisher: a.dataSource?.publisher || "Autorité Météo",
+              name: a.dataSource?.name || a.dataSource?.publisher || "Service Météorologique Officiel",
+              authorityUri: a.dataSource?.authorityUri || "https://weather.google.com/",
+            },
+          });
+        }
+      }
+
+      // 5. Air Quality (Google Air Quality API + Open-Meteo merge)
+      const gAir = gAirRes?.ok ? gAirRes.data : null;
+      const omAir = omAirResp?.current || null;
+      let mergedAirQuality: any = omAir ? { ...omAir } : null;
+      let precisionAir: any = null;
+
+      if (gAir && Array.isArray(gAir.indexes) && gAir.indexes.length > 0) {
+        providersUsed.push("Google Air Quality API");
+        const uaqiIdx = gAir.indexes.find((x: any) => x.code === "uaqi") || gAir.indexes[0];
+        const localIdx = gAir.indexes.find((x: any) => x.code !== "uaqi");
+        const findPollutant = (code: string) =>
+          Array.isArray(gAir.pollutants)
+            ? gAir.pollutants.find((p: any) => p.code === code)?.concentration?.value
+            : undefined;
+
+        const pm25 = Number((findPollutant("pm25") ?? omAir?.pm2_5 ?? 8).toFixed(1));
+        const pm10 = Number((findPollutant("pm10") ?? omAir?.pm10 ?? 15).toFixed(1));
+        const no2 = Number((findPollutant("no2") ?? omAir?.nitrogen_dioxide ?? 18).toFixed(1));
+        const ozone = Number((findPollutant("o3") ?? omAir?.ozone ?? 42).toFixed(1));
+        const so2 = Number((findPollutant("so2") ?? omAir?.sulphur_dioxide ?? 2).toFixed(1));
+        const co = findPollutant("co") !== undefined ? Number(findPollutant("co").toFixed(1)) : null;
+
+        // Convert Google Universal AQI (100=best, 0=worst) to European AQI scale if Open-Meteo unavailable
+        const uaqiVal = typeof uaqiIdx?.aqi === "number" ? Math.round(uaqiIdx.aqi) : null;
+        const estimatedEuFromUaqi =
+          uaqiVal !== null ? Math.max(5, Math.min(100, Math.round((100 - uaqiVal) * 0.9 + 10))) : 25;
+        const europeanAqi = Math.round(Number(omAir?.european_aqi ?? estimatedEuFromUaqi));
+        const usAqi = Math.round(
+          Number(
+            (localIdx?.code === "usa_epa" ? localIdx.aqi : undefined) ??
+              omAir?.us_aqi ??
+              estimatedEuFromUaqi
+          )
+        );
+
+        mergedAirQuality = {
+          ...(omAir || {}),
+          european_aqi: europeanAqi,
+          us_aqi: usAqi,
+          pm2_5: pm25,
+          pm10,
+          nitrogen_dioxide: no2,
+          ozone,
+          sulphur_dioxide: so2,
+        };
+
+        precisionAir = {
+          provider: "google-air-quality",
+          uaqi: uaqiVal,
+          europeanAqi,
+          usAqi,
+          category: uaqiIdx?.category || localIdx?.category || "",
+          dominantPollutant: uaqiIdx?.dominantPollutant || null,
+          pm25,
+          pm10,
+          no2,
+          ozone,
+          so2,
+          co,
+          healthRecommendations: gAir.healthRecommendations
+            ? {
+                generalPopulation: gAir.healthRecommendations.generalPopulation,
+                sensitiveGroups:
+                  gAir.healthRecommendations.lungDiseasePopulation ||
+                  gAir.healthRecommendations.elderly,
+                athletes: gAir.healthRecommendations.athletes,
+              }
+            : undefined,
+        };
+      } else if (omAir) {
+        precisionAir = {
+          provider: "open-meteo",
+          uaqi: null,
+          europeanAqi: Math.round(Number(omAir.european_aqi ?? 25)),
+          usAqi: Math.round(Number(omAir.us_aqi ?? 30)),
+          category: "",
+          dominantPollutant: null,
+          pm25: Number((omAir.pm2_5 ?? 8).toFixed(1)),
+          pm10: Number((omAir.pm10 ?? 15).toFixed(1)),
+          no2: Number((omAir.nitrogen_dioxide ?? 18).toFixed(1)),
+          ozone: Number((omAir.ozone ?? 42).toFixed(1)),
+          so2: Number((omAir.sulphur_dioxide ?? 2).toFixed(1)),
+          co: omAir.carbon_monoxide !== undefined ? Number(omAir.carbon_monoxide.toFixed(1)) : null,
+        };
+      }
+
+      // 6. Pollen (Google Pollen API + Open-Meteo merge)
+      const gPollenDay = gPollenRes?.ok ? gPollenRes.data?.dailyInfo?.[0] : null;
+      let precisionPollen: any = null;
+      if (gPollenDay && Array.isArray(gPollenDay.pollenTypeInfo)) {
+        providersUsed.push("Google Pollen API");
+        const types = gPollenDay.pollenTypeInfo.map((t: any) => ({
+          code: t.code || "",
+          displayName: t.displayName || t.code || "",
+          inSeason: Boolean(t.inSeason),
+          upiValue: Number(t.indexInfo?.value ?? 0),
+          category: t.indexInfo?.category || "Très faible",
+          description: t.indexInfo?.indexDescription || undefined,
+          recommendations: Array.isArray(t.healthRecommendations) ? t.healthRecommendations : undefined,
+        }));
+        const plants = Array.isArray(gPollenDay.plantInfo)
+          ? gPollenDay.plantInfo
+              .filter((p: any) => p.indexInfo || p.inSeason)
+              .slice(0, 8)
+              .map((p: any) => ({
+                code: p.code || "",
+                displayName: p.displayName || p.code || "",
+                inSeason: Boolean(p.inSeason),
+                upiValue: Number(p.indexInfo?.value ?? 0),
+                category: p.indexInfo?.category || "",
+                family: p.plantDescription?.family || undefined,
+                season: p.plantDescription?.season || undefined,
+              }))
+          : [];
+        const upiMax = types.reduce((m: number, t: any) => Math.max(m, t.upiValue || 0), 0);
+        precisionPollen = {
+          provider: "google-pollen",
+          upiMax,
+          grass: Number(omAir?.grass_pollen ?? 0),
+          birch: Number(omAir?.birch_pollen ?? 0),
+          olive: Number(omAir?.olive_pollen ?? 0),
+          ragweed: Number(omAir?.ragweed_pollen ?? 0),
+          alder: Number(omAir?.alder_pollen ?? 0),
+          mugwort: Number(omAir?.mugwort_pollen ?? 0),
+          types,
+          plants,
+        };
+      } else if (omAir) {
+        precisionPollen = {
+          provider: "open-meteo",
+          upiMax: null,
+          grass: Number(omAir.grass_pollen ?? 0),
+          birch: Number(omAir.birch_pollen ?? 0),
+          olive: Number(omAir.olive_pollen ?? 0),
+          ragweed: Number(omAir.ragweed_pollen ?? 0),
+          alder: Number(omAir.alder_pollen ?? 0),
+          mugwort: Number(omAir.mugwort_pollen ?? 0),
+        };
+      }
+
+      // 7. Reverse Geocoding (Google Geocoding v4 primary -> BigDataCloud fallback)
+      let geoPayload: any = bdcGeoResp || null;
+      const gBestGeo =
+        gGeoRes?.ok && Array.isArray(gGeoRes.data?.results) && gGeoRes.data.results.length > 0
+          ? gGeoRes.data.results[0]
+          : null;
+
+      if (gBestGeo) {
+        providersUsed.push("Google Geocoding API");
+        const comps = gBestGeo.addressComponents || [];
+        const locality =
+          extractAddressComponent(comps, "sublocality") ||
+          extractAddressComponent(comps, "neighborhood") ||
+          extractAddressComponent(comps, "locality") ||
+          bdcGeoResp?.locality ||
+          "";
+        const city =
+          extractAddressComponent(comps, "locality") ||
+          extractAddressComponent(comps, "postal_town") ||
+          extractAddressComponent(comps, "administrative_area_level_2") ||
+          extractAddressComponent(comps, "administrative_area_level_1") ||
+          bdcGeoResp?.city ||
+          locality ||
+          "";
+        const country =
+          extractAddressComponent(comps, "country") || bdcGeoResp?.countryName || "";
+
+        geoPayload = {
+          ...(bdcGeoResp || {}),
+          provider: "google-geocoding-v4",
+          placeId: gBestGeo.placeId || "",
+          formattedAddress: gBestGeo.formattedAddress || "",
+          plusCode: gGeoRes.data?.plusCode?.compoundCode || gGeoRes.data?.plusCode?.globalCode || "",
+          locality: locality || city,
+          city: city || locality,
+          countryName: country,
+          principalSubdivision:
+            extractAddressComponent(comps, "administrative_area_level_1") ||
+            bdcGeoResp?.principalSubdivision ||
+            "",
+        };
+      }
+
+      // 8. Optional Google Maps Grounding via Gemini
       let mapsSummary: string | null = null;
       const mapsLinks: Array<{ title: string; uri: string; snippet?: string }> = [];
 
@@ -1582,7 +2441,7 @@ ${classicCatalogText}
           try {
             const mapsResp = await ai.models.generateContent({
               model: "gemini-4-hydrogen",
-              contents: `Identifie précisément le quartier, la rue ou le point d'intérêt le plus proche aux coordonnées GPS (${lat.toFixed(5)}, ${lon.toFixed(5)}) en une phrase concise (en français et chinois).`,
+              contents: `Identifie précisément le quartier, la rue ou le point d'intérêt le plus proche aux coordonnées GPS (${lat.toFixed(5)}, ${lon.toFixed(5)}) en une phrase concise (en français).`,
               config: {
                 tools: [{ googleMaps: {} }],
                 toolConfig: {
@@ -1611,13 +2470,11 @@ ${classicCatalogText}
                 });
               }
             }
-          } catch (_mapsErr) {
-            // Graceful fallback if Gemini API quota is reached or network unavailable
-            if (!mapsSummary && geoData) {
-              const locality = geoData.locality || geoData.city;
-              const country = geoData.countryName;
-              if (locality) {
-                mapsSummary = `Coordonnées GPS synchronisées à ${locality}${country ? `, ${country}` : ''}.`;
+          } catch {
+            if (!mapsSummary && geoPayload) {
+              const locName = geoPayload.formattedAddress || geoPayload.locality || geoPayload.city;
+              if (locName) {
+                mapsSummary = `Position géolocalisée avec précision autour de ${locName}.`;
               }
             }
           }
@@ -1631,20 +2488,49 @@ ${classicCatalogText}
         });
       }
 
+      // Backward-compatible `weather` object for TopGeoTimeWeatherBar
+      const compatibleWeather = precisionCurrent
+        ? {
+            temperature_2m: precisionCurrent.temperature,
+            apparent_temperature: precisionCurrent.feelsLike,
+            relative_humidity_2m: precisionCurrent.humidity,
+            wind_speed_10m: precisionCurrent.windSpeed,
+            weather_code: precisionCurrent.weatherCode,
+            is_day: precisionCurrent.isDay ? 1 : 0,
+            precipitation: precisionCurrent.precipitationMm,
+          }
+        : omCur;
+
       return res.json({
-        weather: weatherData?.current || null,
-        daily: weatherData?.daily || null,
-        airQuality: airData?.current || null,
-        timezone: weatherData?.timezone || null,
-        geo: geoData || null,
+        weather: compatibleWeather || null,
+        daily: compatibleDaily || null,
+        airQuality: mergedAirQuality || null,
+        timezone: precisionCurrent?.timeZoneId || omWeatherResp?.timezone || null,
+        geo: geoPayload || null,
         mapsSummary,
         mapsLinks,
+        quotaExceeded,
+        providersUsed,
+        precision: {
+          current: precisionCurrent,
+          hourly: hourlyList,
+          daily: precisionDaily,
+          alerts: alertsList,
+          airQuality: precisionAir,
+          pollen: precisionPollen,
+          geo: geoPayload,
+          providersUsed,
+          quotaExceeded,
+        },
       });
     } catch (err: any) {
       console.error("Location telemetry error:", err);
       return res.status(500).json({ error: "Telemetry failed", detail: String(err?.message || err) });
     }
-  });
+  }
+
+  app.post("/api/location-telemetry", handleMapsWeatherTelemetry);
+  app.post("/api/maps/telemetry", handleMapsWeatherTelemetry);
 
   // 6. Audio Transcription endpoint using gemini-3.5-transcribe
   app.post("/api/audio/transcribe", async (req, res) => {

@@ -48,6 +48,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     if (path === '/challenge') return { title: '今日挑战', showBack: true };
     if (path === '/focus-audio') return { title: '专注声学实验室', showBack: true };
     if (path === '/review') return { title: '收藏定律 · 间隔复习排期', showBack: true };
+    if (path === '/maps-weather' || path === '/weather') {
+      return { title: 'Google Maps · Météo & Géolocalisation', showBack: true };
+    }
     return { showBack: true };
   };
 

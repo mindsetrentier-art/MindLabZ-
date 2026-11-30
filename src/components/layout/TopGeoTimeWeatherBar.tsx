@@ -1,309 +1,52 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   MapPin,
   Clock,
   Calendar,
   Compass,
   Sun,
-  CloudSun,
   Cloud,
   CloudRain,
-  CloudLightning,
-  Snowflake,
   Wind,
   Droplets,
   Navigation,
-  Pin,
   X,
   RefreshCw,
   ExternalLink,
   ChevronDown,
   ChevronUp,
   Sparkles,
-  ShieldCheck,
   AlertTriangle,
   Flower2,
-  Activity,
   Leaf,
   Radio,
   Gauge,
-  Eye,
-  Info,
 } from 'lucide-react';
+import { useGeoWeather } from '../../context/GeoWeatherContext';
+import { GoogleWeatherMap } from '../maps/GoogleWeatherMap';
+import {
+  getWeatherVisuals,
+  getWindDescription,
+  getAqiVisuals,
+  getPollenRiskVisuals,
+} from '../../utils/mapsWeatherHelpers';
 
-export interface WeatherInfo {
-  temperature: number;
-  apparentTemperature: number;
-  humidity: number;
-  windSpeed: number;
-  weatherCode: number;
-  isDay: boolean;
-  precipitation?: number;
-}
+export type {
+  WeatherInfo,
+  DailyForecastDay,
+  AirQualityInfo,
+  PollenInfo,
+  MapsGroundingLink,
+  GeoPositionState,
+} from '../../types/mapsWeather';
 
-export interface DailyForecastDay {
-  date: string;
-  dayLabel: string;
-  shortDate: string;
-  weatherCode: number;
-  tempMax: number;
-  tempMin: number;
-  windSpeedMax: number;
-  precipitationProbability: number;
-  uvIndex?: number;
-}
-
-export interface AirQualityInfo {
-  europeanAqi: number;
-  usAqi: number;
-  levelFr: string;
-  levelColor: string;
-  pm25: number;
-  pm10: number;
-  no2: number;
-  ozone: number;
-  so2: number;
-}
-
-export interface PollenInfo {
-  overallRisk: 'Nul' | 'Faible' | 'Modéré' | 'Élevé' | 'Très élevé';
-  overallRiskColor: string;
-  grass: number; // Graminées (grains/m³)
-  birch: number; // Bouleau
-  olive: number; // Olivier
-  ragweed: number; // Ambroisie
-  alder: number; // Aulne
-  mugwort: number; // Armoise
-}
-
-export interface MapsGroundingLink {
-  title: string;
-  uri: string;
-  snippet?: string;
-}
-
-export interface GeoPositionState {
-  latitude: number;
-  longitude: number;
-  accuracy: number | null;
-  altitude: number | null;
-  speed: number | null;
-  placeName: string;
-  subLocality: string;
-  city: string;
-  country: string;
-  source: 'gps-high-accuracy' | 'network-geo' | 'initializing';
-  lastUpdated: Date;
-}
-
-// Visual weather metadata mapping
-export function getWeatherVisuals(code: number, isDay = true) {
-  if (code === 0) {
-    return {
-      labelFr: isDay ? 'Beau & Ensoleillé' : 'Nuit Claire & Étoilée',
-      shortLabelFr: isDay ? 'Ensoleillé' : 'Ciel dégagé',
-      conditionKey: 'sunny',
-      conditionState: 'ensoleille' as const,
-      icon: Sun,
-      color: 'text-[#F59E0B]',
-      badgeBg: 'bg-amber-100 text-amber-900 border-amber-300',
-      bgGlow: 'from-amber-400/20 to-orange-400/10',
-    };
-  }
-  if (code === 1) {
-    return {
-      labelFr: 'Beau temps (Voile léger)',
-      shortLabelFr: 'Beau temps',
-      conditionKey: 'mostly-sunny',
-      conditionState: 'beau' as const,
-      icon: CloudSun,
-      color: 'text-[#F59E0B]',
-      badgeBg: 'bg-amber-50 text-amber-900 border-amber-200',
-      bgGlow: 'from-amber-300/15 to-stone-400/10',
-    };
-  }
-  if (code === 2) {
-    return {
-      labelFr: 'Partiellement nuageux (Éclaircies)',
-      shortLabelFr: 'Éclaircies',
-      conditionKey: 'partly-cloudy',
-      conditionState: 'nuageux' as const,
-      icon: CloudSun,
-      color: 'text-[#EAB308]',
-      badgeBg: 'bg-sky-50 text-sky-900 border-sky-200',
-      bgGlow: 'from-amber-300/15 to-stone-400/10',
-    };
-  }
-  if (code === 3) {
-    return {
-      labelFr: 'Nuageux & Ciel couvert',
-      shortLabelFr: 'Nuageux',
-      conditionKey: 'cloudy',
-      conditionState: 'nuageux' as const,
-      icon: Cloud,
-      color: 'text-[#64748B]',
-      badgeBg: 'bg-slate-100 text-slate-800 border-slate-300',
-      bgGlow: 'from-slate-400/15 to-stone-400/10',
-    };
-  }
-  if (code === 45 || code === 48) {
-    return {
-      labelFr: 'Brouillard & Brume',
-      shortLabelFr: 'Brumeux',
-      conditionKey: 'foggy',
-      conditionState: 'nuageux' as const,
-      icon: Cloud,
-      color: 'text-[#78716C]',
-      badgeBg: 'bg-stone-100 text-stone-700 border-stone-300',
-      bgGlow: 'from-stone-400/15 to-stone-300/10',
-    };
-  }
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
-    return {
-      labelFr: 'Pluvieux & Averses',
-      shortLabelFr: 'Pluvieux',
-      conditionKey: 'rainy',
-      conditionState: 'pluvieux' as const,
-      icon: CloudRain,
-      color: 'text-[#3B82F6]',
-      badgeBg: 'bg-blue-50 text-blue-800 border-blue-200',
-      bgGlow: 'from-blue-500/20 to-indigo-500/10',
-    };
-  }
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
-    return {
-      labelFr: 'Chutes de neige',
-      shortLabelFr: 'Neigeux',
-      conditionKey: 'snowy',
-      conditionState: 'neigeux' as const,
-      icon: Snowflake,
-      color: 'text-[#06B6D4]',
-      badgeBg: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-      bgGlow: 'from-cyan-400/20 to-blue-400/10',
-    };
-  }
-  if (code >= 95) {
-    return {
-      labelFr: 'Orageux & Éclairs',
-      shortLabelFr: 'Orageux',
-      conditionKey: 'stormy',
-      conditionState: 'orageux' as const,
-      icon: CloudLightning,
-      color: 'text-[#8B5CF6]',
-      badgeBg: 'bg-purple-50 text-purple-800 border-purple-200',
-      bgGlow: 'from-purple-500/20 to-indigo-500/10',
-    };
-  }
-  return {
-    labelFr: 'Beau temps tempéré',
-    shortLabelFr: 'Tempéré',
-    conditionKey: 'mild',
-    conditionState: 'beau' as const,
-    icon: CloudSun,
-    color: 'text-[#6C4CF1]',
-    badgeBg: 'bg-purple-50 text-purple-800 border-purple-200',
-    bgGlow: 'from-purple-400/15 to-indigo-400/10',
-  };
-}
-
-// Wind speed description helper
-export function getWindDescription(speedKmh: number) {
-  if (speedKmh < 8) return { label: 'Vent très faible', level: 'calm', color: 'text-emerald-700' };
-  if (speedKmh < 20) return { label: 'Brise légère', level: 'breeze', color: 'text-teal-700' };
-  if (speedKmh < 35) return { label: 'Vent modéré', level: 'moderate', color: 'text-blue-700' };
-  if (speedKmh < 50) return { label: 'Vent soutenu', level: 'strong', color: 'text-amber-700' };
-  return { label: 'Fortes rafales', level: 'gale', color: 'text-rose-700' };
-}
-
-// AQI Air Quality classification
-export function getAqiVisuals(aqi: number) {
-  if (aqi <= 20) {
-    return {
-      levelFr: 'Excellent (Air Très Pur)',
-      levelColor: 'text-emerald-700',
-      badgeBg: 'bg-emerald-50 border-emerald-200 text-emerald-800',
-      barColor: 'bg-emerald-500',
-      status: 'safe',
-    };
-  }
-  if (aqi <= 40) {
-    return {
-      levelFr: 'Bon (Qualité Satisfaisante)',
-      levelColor: 'text-teal-700',
-      badgeBg: 'bg-teal-50 border-teal-200 text-teal-800',
-      barColor: 'bg-teal-500',
-      status: 'safe',
-    };
-  }
-  if (aqi <= 60) {
-    return {
-      levelFr: 'Modéré (Acceptable)',
-      levelColor: 'text-amber-700',
-      badgeBg: 'bg-amber-50 border-amber-200 text-amber-800',
-      barColor: 'bg-amber-500',
-      status: 'moderate',
-    };
-  }
-  if (aqi <= 80) {
-    return {
-      levelFr: 'Dégradé (Pollution Sensible)',
-      levelColor: 'text-orange-700',
-      badgeBg: 'bg-orange-50 border-orange-200 text-orange-800',
-      barColor: 'bg-orange-500',
-      status: 'warning',
-    };
-  }
-  return {
-    levelFr: 'Mauvais (Pic de Pollution)',
-    levelColor: 'text-rose-700',
-    badgeBg: 'bg-rose-50 border-rose-200 text-rose-800',
-    barColor: 'bg-rose-500',
-    status: 'alert',
-  };
-}
-
-// Pollen risk evaluation
-export function getPollenRiskVisuals(grass: number, birch: number, olive: number, ragweed: number, alder: number) {
-  const maxConcentration = Math.max(grass, birch, olive, ragweed, alder);
-  if (maxConcentration === 0) {
-    return {
-      risk: 'Nul' as const,
-      color: 'text-emerald-700',
-      badgeBg: 'bg-emerald-50 border-emerald-200 text-emerald-800',
-      advice: 'Aucun risque allergène détecté dans l’atmosphère.',
-    };
-  }
-  if (maxConcentration < 10) {
-    return {
-      risk: 'Faible' as const,
-      color: 'text-teal-700',
-      badgeBg: 'bg-teal-50 border-teal-200 text-teal-800',
-      advice: 'Traces mineures de pollens. Risque très faible pour les personnes sensibles.',
-    };
-  }
-  if (maxConcentration < 45) {
-    return {
-      risk: 'Modéré' as const,
-      color: 'text-amber-700',
-      badgeBg: 'bg-amber-50 border-amber-200 text-amber-800',
-      advice: 'Présence modérée. Aérez tôt le matin ou après la pluie si vous êtes allergique.',
-    };
-  }
-  if (maxConcentration < 90) {
-    return {
-      risk: 'Élevé' as const,
-      color: 'text-orange-700',
-      badgeBg: 'bg-orange-50 border-orange-200 text-orange-800',
-      advice: 'Forte concentration pollinique. Évitez les activités intenses en plein air l’après-midi.',
-    };
-  }
-  return {
-    risk: 'Très élevé' as const,
-    color: 'text-rose-700',
-    badgeBg: 'bg-rose-50 border-rose-200 text-rose-800',
-    advice: 'Alerte pollinique maximale. Portez des lunettes de soleil et rincez vos cheveux le soir.',
-  };
-}
+export {
+  getWeatherVisuals,
+  getWindDescription,
+  getAqiVisuals,
+  getPollenRiskVisuals,
+};
 
 interface TopGeoTimeWeatherBarProps {
   onVisibilityChange?: (visible: boolean, expanded: boolean) => void;
@@ -312,6 +55,23 @@ interface TopGeoTimeWeatherBarProps {
 export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
   onVisibilityChange,
 }) => {
+  const navigate = useNavigate();
+  const {
+    geoState,
+    isLocating,
+    weather,
+    precisionCurrent,
+    dailyForecast,
+    weatherAlerts,
+    airQuality,
+    pollen,
+    mapsSummary,
+    mapsLinks,
+    loadingMapsGrounding,
+    refreshDeviceGps,
+    inspectCoordinates,
+  } = useGeoWeather();
+
   // Visibility & 5-second auto-hide state
   const [isVisible, setIsVisible] = useState<boolean>(true);
   const [isPinned, setIsPinned] = useState<boolean>(false);
@@ -323,39 +83,6 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
   // Real-time Date & Clock
   const [now, setNow] = useState<Date>(() => new Date());
 
-  // Continuous GPS state ("à chaque moment")
-  const [geoState, setGeoState] = useState<GeoPositionState>({
-    latitude: 48.8566,
-    longitude: 2.3522,
-    accuracy: null,
-    altitude: null,
-    speed: null,
-    placeName: 'Acquisition GPS haute précision...',
-    subLocality: '',
-    city: 'Paris',
-    country: 'France',
-    source: 'initializing',
-    lastUpdated: new Date(),
-  });
-  const [isLocating, setIsLocating] = useState<boolean>(true);
-
-  // Weather state (Real-time + 7-Day Forecast)
-  const [weather, setWeather] = useState<WeatherInfo | null>(null);
-  const [dailyForecast, setDailyForecast] = useState<DailyForecastDay[]>([]);
-
-  // Air Quality & Pollution state
-  const [airQuality, setAirQuality] = useState<AirQualityInfo | null>(null);
-
-  // Pollen Detection state
-  const [pollen, setPollen] = useState<PollenInfo | null>(null);
-
-  // Google Maps Grounding state
-  const [mapsSummary, setMapsSummary] = useState<string | null>(null);
-  const [mapsLinks, setMapsLinks] = useState<MapsGroundingLink[]>([]);
-  const [loadingMapsGrounding, setLoadingMapsGrounding] = useState<boolean>(false);
-
-  const watchIdRef = useRef<number | null>(null);
-  const lastFetchedCoordsRef = useRef<string>('');
   const onVisibilityChangeRef = useRef(onVisibilityChange);
   onVisibilityChangeRef.current = onVisibilityChange;
   const remainingMsRef = useRef<number>(remainingMs);
@@ -397,389 +124,16 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
     return () => window.clearInterval(interval);
   }, [isVisible, isPinned, isHovered]);
 
-  // 3. Process daily 7-day forecast array
-  const processDailyForecast = useCallback((dailyData: any): DailyForecastDay[] => {
-    if (!dailyData || !Array.isArray(dailyData.time)) {
-      return [];
-    }
-    const days: DailyForecastDay[] = [];
-    const count = Math.min(7, dailyData.time.length);
-    for (let i = 0; i < count; i++) {
-      const dateStr = dailyData.time[i];
-      const d = new Date(dateStr);
-      let dayLabel = d.toLocaleDateString('fr-FR', { weekday: 'short' });
-      if (i === 0) dayLabel = "Aujourd'hui";
-      else if (i === 1) dayLabel = 'Demain';
-
-      days.push({
-        date: dateStr,
-        dayLabel: dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1),
-        shortDate: d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' }),
-        weatherCode: Number(dailyData.weather_code?.[i] ?? 0),
-        tempMax: Number(dailyData.temperature_2m_max?.[i] ?? 18),
-        tempMin: Number(dailyData.temperature_2m_min?.[i] ?? 10),
-        windSpeedMax: Math.round(Number(dailyData.wind_speed_10m_max?.[i] ?? 12)),
-        precipitationProbability: Math.round(Number(dailyData.precipitation_probability_max?.[i] ?? 0)),
-        uvIndex: dailyData.uv_index_max?.[i] !== undefined ? Number(dailyData.uv_index_max[i]) : undefined,
-      });
-    }
-    return days;
-  }, []);
-
-  // 4. Fetch telemetry: Real-time Weather, 7-Day Forecast, Air Quality & Pollen
-  const fetchTelemetryForCoords = useCallback(
-    async (
-      lat: number,
-      lon: number,
-      accuracy: number | null,
-      altitude: number | null,
-      speed: number | null,
-      source: GeoPositionState['source'],
-      withMapsGrounding = false
-    ) => {
-      const coordKey = `${lat.toFixed(4)},${lon.toFixed(4)},${withMapsGrounding}`;
-      if (lastFetchedCoordsRef.current === coordKey && !withMapsGrounding) {
-        setGeoState((prev) => ({
-          ...prev,
-          latitude: lat,
-          longitude: lon,
-          accuracy: accuracy ?? prev.accuracy,
-          altitude: altitude ?? prev.altitude,
-          speed: speed ?? prev.speed,
-          source,
-          lastUpdated: new Date(),
-        }));
-        return;
-      }
-      lastFetchedCoordsRef.current = coordKey;
-
-      if (withMapsGrounding) {
-        setLoadingMapsGrounding(true);
-      }
-
-      try {
-        const res = await fetch('/api/location-telemetry', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            latitude: lat,
-            longitude: lon,
-            includeMapsGrounding: withMapsGrounding,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-
-          // 1. Current Weather
-          if (data.weather) {
-            setWeather({
-              temperature: Number(data.weather.temperature_2m ?? 20),
-              apparentTemperature: Number(
-                data.weather.apparent_temperature ?? data.weather.temperature_2m ?? 20
-              ),
-              humidity: Number(data.weather.relative_humidity_2m ?? 55),
-              windSpeed: Math.round(Number(data.weather.wind_speed_10m ?? 8)),
-              weatherCode: Number(data.weather.weather_code ?? 0),
-              isDay: Boolean(data.weather.is_day ?? 1),
-              precipitation: Number(data.weather.precipitation ?? 0),
-            });
-          }
-
-          // 2. 7-Day Daily Forecast
-          if (data.daily) {
-            setDailyForecast(processDailyForecast(data.daily));
-          }
-
-          // 3. Air Quality & Pollution
-          if (data.airQuality) {
-            const eAqi = Math.round(Number(data.airQuality.european_aqi ?? 25));
-            const usAqi = Math.round(Number(data.airQuality.us_aqi ?? 30));
-            const aqiVis = getAqiVisuals(eAqi);
-
-            setAirQuality({
-              europeanAqi: eAqi,
-              usAqi,
-              levelFr: aqiVis.levelFr,
-              levelColor: aqiVis.levelColor,
-              pm25: Number((data.airQuality.pm2_5 ?? 8).toFixed(1)),
-              pm10: Number((data.airQuality.pm10 ?? 15).toFixed(1)),
-              no2: Number((data.airQuality.nitrogen_dioxide ?? 22).toFixed(1)),
-              ozone: Number((data.airQuality.ozone ?? 45).toFixed(1)),
-              so2: Number((data.airQuality.sulphur_dioxide ?? 2).toFixed(1)),
-            });
-
-            // 4. Pollen Detection
-            const grass = Number(data.airQuality.grass_pollen ?? 0);
-            const birch = Number(data.airQuality.birch_pollen ?? 0);
-            const olive = Number(data.airQuality.olive_pollen ?? 0);
-            const ragweed = Number(data.airQuality.ragweed_pollen ?? 0);
-            const alder = Number(data.airQuality.alder_pollen ?? 0);
-            const mugwort = Number(data.airQuality.mugwort_pollen ?? 0);
-
-            const pVis = getPollenRiskVisuals(grass, birch, olive, ragweed, alder);
-            setPollen({
-              overallRisk: pVis.risk,
-              overallRiskColor: pVis.color,
-              grass,
-              birch,
-              olive,
-              ragweed,
-              alder,
-              mugwort,
-            });
-          }
-
-          // 5. Reverse Geocoding
-          if (data.geo) {
-            const locality =
-              data.geo.locality ||
-              data.geo.city ||
-              data.geo.principalSubdivision ||
-              '';
-            const city = data.geo.city || data.geo.principalSubdivision || '';
-            const country = data.geo.countryName || '';
-            const informative =
-              data.geo.localityInfo?.administrative
-                ?.slice(-2)
-                ?.map((x: any) => x.name)
-                ?.filter(Boolean)
-                ?.join(', ') || '';
-
-            const displayPlace =
-              [locality, city && city !== locality ? city : '', country]
-                .filter(Boolean)
-                .join(', ') ||
-              informative ||
-              `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`;
-
-            setGeoState({
-              latitude: lat,
-              longitude: lon,
-              accuracy,
-              altitude,
-              speed,
-              placeName: displayPlace,
-              subLocality: locality || informative,
-              city: city || locality || 'Paris',
-              country,
-              source,
-              lastUpdated: new Date(),
-            });
-          }
-
-          if (data.mapsSummary) {
-            setMapsSummary(data.mapsSummary);
-          }
-          if (Array.isArray(data.mapsLinks) && data.mapsLinks.length > 0) {
-            setMapsLinks(data.mapsLinks);
-          }
-        }
-      } catch (_err) {
-        // Fallback: Direct client calls to Open-Meteo & BigDataCloud
-        try {
-          const [wRes, airRes, gRes] = await Promise.all([
-            fetch(
-              `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_probability_max&timezone=auto`
-            ),
-            fetch(
-              `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=european_aqi,us_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,sulphur_dioxide,alder_pollen,birch_pollen,grass_pollen,olive_pollen,ragweed_pollen&timezone=auto`
-            ),
-            fetch(
-              `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=fr`
-            ),
-          ]);
-
-          if (wRes.ok) {
-            const wJson = await wRes.json();
-            if (wJson.current) {
-              setWeather({
-                temperature: Number(wJson.current.temperature_2m ?? 20),
-                apparentTemperature: Number(wJson.current.apparent_temperature ?? 20),
-                humidity: Number(wJson.current.relative_humidity_2m ?? 50),
-                windSpeed: Math.round(Number(wJson.current.wind_speed_10m ?? 8)),
-                weatherCode: Number(wJson.current.weather_code ?? 0),
-                isDay: Boolean(wJson.current.is_day ?? 1),
-              });
-            }
-            if (wJson.daily) {
-              setDailyForecast(processDailyForecast(wJson.daily));
-            }
-          }
-
-          if (airRes.ok) {
-            const aJson = await airRes.json();
-            if (aJson.current) {
-              const eAqi = Math.round(Number(aJson.current.european_aqi ?? 28));
-              const aqiVis = getAqiVisuals(eAqi);
-              setAirQuality({
-                europeanAqi: eAqi,
-                usAqi: Math.round(Number(aJson.current.us_aqi ?? 32)),
-                levelFr: aqiVis.levelFr,
-                levelColor: aqiVis.levelColor,
-                pm25: Number((aJson.current.pm2_5 ?? 7).toFixed(1)),
-                pm10: Number((aJson.current.pm10 ?? 14).toFixed(1)),
-                no2: Number((aJson.current.nitrogen_dioxide ?? 18).toFixed(1)),
-                ozone: Number((aJson.current.ozone ?? 42).toFixed(1)),
-                so2: Number((aJson.current.sulphur_dioxide ?? 2).toFixed(1)),
-              });
-
-              const grass = Number(aJson.current.grass_pollen ?? 0);
-              const birch = Number(aJson.current.birch_pollen ?? 0);
-              const olive = Number(aJson.current.olive_pollen ?? 0);
-              const ragweed = Number(aJson.current.ragweed_pollen ?? 0);
-              const alder = Number(aJson.current.alder_pollen ?? 0);
-              const pVis = getPollenRiskVisuals(grass, birch, olive, ragweed, alder);
-
-              setPollen({
-                overallRisk: pVis.risk,
-                overallRiskColor: pVis.color,
-                grass,
-                birch,
-                olive,
-                ragweed,
-                alder,
-                mugwort: Number(aJson.current.mugwort_pollen ?? 0),
-              });
-            }
-          }
-
-          if (gRes.ok) {
-            const gJson = await gRes.json();
-            const place = [gJson.locality || gJson.city, gJson.countryName]
-              .filter(Boolean)
-              .join(', ');
-            setGeoState({
-              latitude: lat,
-              longitude: lon,
-              accuracy,
-              altitude,
-              speed,
-              placeName: place || `${lat.toFixed(5)}°, ${lon.toFixed(5)}°`,
-              subLocality: gJson.locality || '',
-              city: gJson.city || gJson.locality || 'Paris',
-              country: gJson.countryName || '',
-              source,
-              lastUpdated: new Date(),
-            });
-          }
-        } catch {
-          // Keep existing telemetry
-        }
-      } finally {
-        setIsLocating(false);
-        setLoadingMapsGrounding(false);
-      }
-    },
-    [processDailyForecast]
-  );
-
-  // 5. High-Precision Continuous GPS ("à chaque moment")
-  const startContinuousGpsTracking = useCallback(
-    (includeMaps = false) => {
-      setIsLocating(true);
-
-      const fetchIpFallback = async () => {
-        try {
-          const res = await fetch('https://get.geojs.io/v1/ip/geo.json');
-          if (res.ok) {
-            const ipData = await res.json();
-            const lat = parseFloat(ipData.latitude);
-            const lon = parseFloat(ipData.longitude);
-            if (Number.isFinite(lat) && Number.isFinite(lon)) {
-              await fetchTelemetryForCoords(lat, lon, null, null, null, 'network-geo', includeMaps);
-              return;
-            }
-          }
-        } catch {
-          // offline fallback
-        }
-        await fetchTelemetryForCoords(48.8566, 2.3522, null, null, null, 'network-geo', includeMaps);
-      };
-
-      if (!('geolocation' in navigator)) {
-        fetchIpFallback();
-        return;
-      }
-
-      // Initial quick reading
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const { latitude, longitude, accuracy, altitude, speed } = pos.coords;
-          fetchTelemetryForCoords(
-            latitude,
-            longitude,
-            accuracy ? Math.round(accuracy) : null,
-            altitude ? Math.round(altitude) : null,
-            speed ? Math.round(speed * 3.6) : null,
-            'gps-high-accuracy',
-            includeMaps
-          );
-        },
-        () => {
-          fetchIpFallback();
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0,
-        }
-      );
-
-      // Continuous GPS Watch: updates at every moment when location shifts
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const { latitude, longitude, accuracy, altitude, speed } = pos.coords;
-          fetchTelemetryForCoords(
-            latitude,
-            longitude,
-            accuracy ? Math.round(accuracy) : null,
-            altitude ? Math.round(altitude) : null,
-            speed ? Math.round(speed * 3.6) : null,
-            'gps-high-accuracy',
-            false
-          );
-        },
-        () => {
-          // ignore minor watch glitches
-        },
-        {
-          enableHighAccuracy: true,
-          maximumAge: 3000,
-          timeout: 15000,
-        }
-      );
-    },
-    [fetchTelemetryForCoords]
-  );
-
-  useEffect(() => {
-    startContinuousGpsTracking(false);
-    return () => {
-      if (watchIdRef.current !== null && 'geolocation' in navigator) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
-    };
-  }, [startContinuousGpsTracking]);
-
   // Click handler: Toggles expanded view & resets 5s timer
   const handleBarClick = () => {
     if (!isExpanded) {
       setIsExpanded(true);
       setRemainingMs(5000);
       if (!mapsSummary && !loadingMapsGrounding) {
-        fetchTelemetryForCoords(
-          geoState.latitude,
-          geoState.longitude,
-          geoState.accuracy,
-          geoState.altitude,
-          geoState.speed,
-          geoState.source,
-          true
-        );
+        void inspectCoordinates(geoState.latitude, geoState.longitude, {
+          source: geoState.source,
+          includeMapsGrounding: true,
+        });
       }
     } else {
       setIsExpanded(false);
@@ -793,15 +147,10 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
     setIsVisible(true);
     setRemainingMs(5000);
     if (!mapsSummary && !loadingMapsGrounding) {
-      fetchTelemetryForCoords(
-        geoState.latitude,
-        geoState.longitude,
-        geoState.accuracy,
-        geoState.altitude,
-        geoState.speed,
-        geoState.source,
-        true
-      );
+      void inspectCoordinates(geoState.latitude, geoState.longitude, {
+        source: geoState.source,
+        includeMapsGrounding: true,
+      });
     }
   };
 
@@ -1051,11 +400,26 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                   </div>
                 </div>
 
-                {/* Pin & Refresh Actions */}
-                <div className="flex items-center gap-1.5 self-start sm:self-center">
+                {/* Pin, Full Map & Refresh Actions */}
+                <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
                   <button
                     type="button"
-                    onClick={() => startContinuousGpsTracking(true)}
+                    onClick={() => {
+                      setIsPinned(false);
+                      setIsExpanded(false);
+                      setIsVisible(false);
+                      navigate('/maps-weather');
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#532CD8] text-white text-[11px] font-semibold hover:bg-[#4321B8] transition-all cursor-pointer shadow-2xs active:scale-95"
+                    title="Ouvrir la carte interactive Google Maps & Prévisions 24h / 10 jours"
+                  >
+                    <Compass className="w-3 h-3" />
+                    <span>Carte Météo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => refreshDeviceGps(true)}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-[11px] font-semibold text-[#532CD8] hover:bg-[#F5F3FF] transition-all cursor-pointer shadow-2xs active:scale-95"
                     title="Actualiser les capteurs GPS, météo, qualité d'air et pollens"
                   >
@@ -1141,6 +505,26 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
               {/* TAB 1: 7-DAY WEATHER FORECAST (Semaine complète en temps réel) */}
               {activeTab === 'week' && (
                 <div className="space-y-3 animate-fadeIn">
+                  {/* Active Public Weather Alerts (Mandatory Authority Attribution) */}
+                  {weatherAlerts.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[11px] flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>{weatherAlerts[0].title}</span>
+                        </span>
+                        <a
+                          href={weatherAlerts[0].dataSource.authorityUri}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[10px] font-bold text-[#532CD8] hover:underline shrink-0"
+                        >
+                          Source : {weatherAlerts[0].dataSource.name}
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Today's Hero Capsule */}
                   {weather && (
                     <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-purple-500/10 border border-amber-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1151,7 +535,7 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-extrabold text-stone-900">
-                              Aujourd'hui · {weatherVisual.labelFr}
+                              Aujourd'hui · {precisionCurrent?.conditionText || weatherVisual.labelFr}
                             </span>
                             <span className="text-[10px] text-stone-500">
                               (Ressenti {weather.apparentTemperature.toFixed(1)}°C)
@@ -1190,17 +574,17 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                         <div className="flex items-center gap-2 text-[10px] font-normal text-stone-500">
                           <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
                             <Sun className="w-3 h-3 text-amber-500" />
-                            {dailyForecast.filter((d) => [0, 1].includes(d.weatherCode)).length} j. ensoleillés
+                            {dailyForecast.slice(0, 7).filter((d) => [0, 1].includes(d.weatherCode)).length} j. ensoleillés
                           </span>
                           <span>·</span>
                           <span className="inline-flex items-center gap-1 text-slate-700 font-semibold">
                             <Cloud className="w-3 h-3 text-slate-400" />
-                            {dailyForecast.filter((d) => [2, 3, 45, 48].includes(d.weatherCode)).length} j. nuageux
+                            {dailyForecast.slice(0, 7).filter((d) => [2, 3, 45, 48].includes(d.weatherCode)).length} j. nuageux
                           </span>
                           <span>·</span>
                           <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
                             <CloudRain className="w-3 h-3 text-blue-500" />
-                            {dailyForecast.filter((d) => d.weatherCode >= 51).length} j. pluvieux
+                            {dailyForecast.slice(0, 7).filter((d) => d.weatherCode >= 51).length} j. pluvieux
                           </span>
                         </div>
                       )}
@@ -1208,7 +592,7 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
                       {dailyForecast.length > 0 ? (
-                        dailyForecast.map((day, idx) => {
+                        dailyForecast.slice(0, 7).map((day, idx) => {
                           const dayVis = getWeatherVisuals(day.weatherCode, true);
                           const DayIcon = dayVis.icon;
                           const windDesc = getWindDescription(day.windSpeedMax);
@@ -1469,9 +853,30 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                 </div>
               )}
 
-              {/* TAB 4: CONTINUOUS GPS & MAPS GROUNDING */}
+              {/* TAB 4: CONTINUOUS GPS & GOOGLE MAPS */}
               {activeTab === 'gps' && (
                 <div className="space-y-3 animate-fadeIn">
+                  {/* Embedded Interactive Google Map */}
+                  <GoogleWeatherMap
+                    latitude={geoState.latitude}
+                    longitude={geoState.longitude}
+                    placeName={geoState.formattedAddress || geoState.placeName}
+                    city={geoState.city}
+                    temperature={weather?.temperature ?? null}
+                    humidity={weather?.humidity ?? null}
+                    windSpeed={weather?.windSpeed ?? null}
+                    weatherCode={weather?.weatherCode ?? 0}
+                    conditionText={precisionCurrent?.conditionText}
+                    isDay={weather?.isDay ?? true}
+                    accuracyMeters={geoState.accuracy}
+                    heightClassName="h-[220px]"
+                    compact={true}
+                    showSearchBar={false}
+                    onPickCoordinates={(lat, lng) => {
+                      void inspectCoordinates(lat, lng, { source: 'map-pick' });
+                    }}
+                  />
+
                   {/* Detailed GPS Beacon Card */}
                   <div className="p-3.5 rounded-2xl bg-white border border-stone-200 shadow-2xs space-y-2">
                     <div className="flex items-center justify-between">
@@ -1479,13 +884,22 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                         <Compass className="w-4 h-4 text-[#532CD8]" />
                         <span>Position GPS Continue Haute Précision</span>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        {geoState.source === 'gps-high-accuracy' ? 'GPS Satellite Actif' : 'Position Réseau'}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPinned(false);
+                          setIsExpanded(false);
+                          setIsVisible(false);
+                          navigate('/maps-weather');
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#532CD8] text-white text-[10.5px] font-bold hover:bg-[#4321B8] transition-colors cursor-pointer"
+                      >
+                        Ouvrir Carte Complète (24h / 10j)
+                      </button>
                     </div>
 
                     <div className="text-xs font-bold text-stone-900">
-                      {geoState.placeName}
+                      {geoState.formattedAddress || geoState.placeName}
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-numeric text-[11px]">
@@ -1502,8 +916,14 @@ export const TopGeoTimeWeatherBar: React.FC<TopGeoTimeWeatherBarProps> = ({
                         <strong className="text-emerald-700">±{geoState.accuracy ?? 10} m</strong>
                       </div>
                       <div className="p-2 rounded-lg bg-stone-50 border border-stone-200/80">
-                        <span className="text-stone-500 block text-[9.5px]">Altitude</span>
-                        <strong className="text-stone-900">{geoState.altitude ? `${geoState.altitude} m` : 'Niveaumer'}</strong>
+                        <span className="text-stone-500 block text-[9.5px]">Source</span>
+                        <strong className="text-stone-900">
+                          {geoState.source === 'gps-high-accuracy'
+                            ? 'GPS Actif'
+                            : geoState.source === 'google-geolocation'
+                              ? 'Google Geo'
+                              : 'Carte Maps'}
+                        </strong>
                       </div>
                     </div>
                   </div>

@@ -432,6 +432,18 @@ export const HomePage: React.FC = () => {
                 <Headphones className="w-3.5 h-3.5 text-[#8AB4C8]" />
                 <span>双耳节拍专注音频</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playTap();
+                  navigate('/maps-weather');
+                }}
+                className="luxury-ghost-dark-btn px-4 py-2.5 rounded-2xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A656]/60"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#6EE7B7]" />
+                <span>Google Maps · Météo GPS</span>
+              </button>
             </div>
           </div>
 

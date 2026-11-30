@@ -56,7 +56,7 @@ export const ReviewReminderToast: React.FC = () => {
       aria-label={`间隔复习提示：${primaryLaw.lawNameZh}`}
       className="fixed z-40 bottom-[5.25rem] sm:bottom-24 left-3 right-3 sm:left-6 sm:right-auto sm:w-[392px] pointer-events-auto animate-fadeIn"
     >
-      <div className="rounded-2xl bg-[#FDFBF7]/96 backdrop-blur-md border border-[#C8933B]/45 shadow-[0_16px_44px_-14px_rgba(24,20,17,0.22)] px-4 py-3 space-y-2">
+      <div className="rounded-2xl bg-[#FDFBF7]/96 backdrop-blur-md border border-[#C8933B]/45 shadow-[0_16px_44px_-14px_rgba(24,20,17,0.22)] px-4 py-2.5 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8E5B13] font-semibold min-w-0 truncate">
             <BellRing className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -73,11 +73,11 @@ export const ReviewReminderToast: React.FC = () => {
               gameAudio.playTap();
               dismissToastForHours(4);
             }}
-            className="w-7 h-7 -mr-1 rounded-lg flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 cursor-pointer shrink-0"
+            className="w-10 h-10 -my-1.5 -mr-2 rounded-lg flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-200/70 cursor-pointer shrink-0"
             aria-label="暂时收起复习提醒"
             title="暂时收起"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -100,10 +100,10 @@ export const ReviewReminderToast: React.FC = () => {
                 dismissToastForHours(2);
                 void snoozeAllEligible(2);
               }}
-              className="min-h-[34px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white text-[11px] font-semibold text-[#57514A] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 bg-white text-[11px] font-semibold text-[#57514A] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               title="2 小时后再次提醒"
             >
-              <Clock className="w-3 h-3" aria-hidden="true" />
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
               <span>2h 后</span>
             </button>
 
@@ -113,10 +113,10 @@ export const ReviewReminderToast: React.FC = () => {
                 gameAudio.playTap();
                 navigate(`/review?focus=${encodeURIComponent(primaryLaw.lawId)}`);
               }}
-              className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#181411] text-[#FAF8F5] hover:bg-[#8E5B13] transition-colors text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181411] text-[#FAF8F5] hover:bg-[#8E5B13] transition-colors text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>立即复习</span>
-              <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

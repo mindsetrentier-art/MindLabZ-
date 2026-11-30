@@ -826,6 +826,79 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SavedWeatherLocation": {
+      "title": "SavedWeatherLocation",
+      "description": "User-saved geographic coordinates and place reference for quick weather and map inspection, owned strictly by {userId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the saved location.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the location owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display label for the saved city or point.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "formattedAddress": {
+          "type": "string",
+          "description": "Short address or region summary.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "placeId": {
+          "type": "string",
+          "description": "Optional Google Maps Place ID.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Latitude coordinate (-90 to 90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Longitude coordinate (-180 to 180)."
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether this location is pinned at the top of the user list."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the location was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the location was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "formattedAddress",
+        "placeId",
+        "latitude",
+        "longitude",
+        "isPinned",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -870,6 +943,12 @@
         "$ref": "#/entities/LawReviewSchedule"
       },
       "description": "Private spaced repetition review schedules for favorited psychological laws owned strictly by {userId}."
+    },
+    "/users/{userId}/savedLocations/{locationId}": {
+      "schema": {
+        "$ref": "#/entities/SavedWeatherLocation"
+      },
+      "description": "Private saved weather and map locations owned strictly by {userId}."
     },
     "/gameLeaderboards/{scoreId}": {
       "schema": {

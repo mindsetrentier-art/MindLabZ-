@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -11,7 +11,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useReviewSchedule } from '../../context/ReviewScheduleContext';
-import { resolveBookLawById } from '../../utils/lawReadingBookmarkHelpers';
+import {
+  LawPageBookmarkRecord,
+  findReadingProgressForLaw,
+  resolveBookLawById,
+} from '../../utils/lawReadingBookmarkHelpers';
+import { subscribeToAllLawPageBookmarks } from '../../services/lawReadingBookmarkService';
 import {
   LawReviewScheduleRecord,
   RecallRating,
@@ -32,7 +37,7 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
   onCompleteAll,
 }) => {
   const navigate = useNavigate();
-  const { laws } = useApp();
+  const { laws, firebaseUser } = useApp();
   const { reviewNowMs, submitReview, snoozeLaw } = useReviewSchedule();
 
   const [revealed, setRevealed] = useState(false);
@@ -41,6 +46,15 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
   const [focusedId, setFocusedId] = useState<string | null>(
     initialFocusLawId || null
   );
+  const [pageBookmarks, setPageBookmarks] = useState<LawPageBookmarkRecord[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeToAllLawPageBookmarks(
+      firebaseUser?.uid,
+      (records) => setPageBookmarks(records)
+    );
+    return () => unsub();
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (initialFocusLawId) {
@@ -63,39 +77,86 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
     return resolveBookLawById(laws, activeSchedule.lawId);
   }, [activeSchedule, laws]);
 
+  const savedProgress = useMemo(() => {
+    if (!activeSchedule) return null;
+    return findReadingProgressForLaw(pageBookmarks, activeSchedule.lawId);
+  }, [activeSchedule, pageBookmarks]);
+
   const previews = useMemo(() => {
     if (!activeSchedule) return [];
     return previewNextIntervals(activeSchedule, reviewNowMs);
   }, [activeSchedule, reviewNowMs]);
 
-  const handleRate = async (rating: RecallRating) => {
-    if (!activeSchedule || submitting) return;
-    setSubmitting(true);
-    try {
-      const updated = await submitReview(activeSchedule.lawId, rating);
-      if (updated) {
-        const label =
-          rating === 'again'
-            ? '已重设记忆脉冲 · 12 小时后巩固'
-            : rating === 'hard'
-            ? `已记录 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`
-            : rating === 'good'
-            ? `记忆已巩固 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`
-            : `深度内化 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`;
-        setLastFeedback(`《${activeSchedule.lawNameZh}》${label}`);
+  const handleRate = useCallback(
+    async (rating: RecallRating) => {
+      if (!activeSchedule || submitting) return;
+      setSubmitting(true);
+      try {
+        const updated = await submitReview(activeSchedule.lawId, rating);
+        if (updated) {
+          const label =
+            rating === 'again'
+              ? '已重设记忆脉冲 · 12 小时后巩固'
+              : rating === 'hard'
+              ? `已记录 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`
+              : rating === 'good'
+              ? `记忆已巩固 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`
+              : `深度内化 · 下次复习：${formatReviewCountdown(updated.nextReviewAtMs, Date.now())}`;
+          setLastFeedback(`《${activeSchedule.lawNameZh}》${label}`);
+        }
+        gameAudio.playSuccess();
+        setRevealed(false);
+        setFocusedId(null);
+        if (items.length <= 1 && onCompleteAll) {
+          onCompleteAll();
+        }
+      } catch (err) {
+        console.error('Failed to submit spaced repetition review:', err);
+      } finally {
+        setSubmitting(false);
       }
-      gameAudio.playSuccess();
-      setRevealed(false);
-      setFocusedId(null);
-      if (items.length <= 1 && onCompleteAll) {
-        onCompleteAll();
+    },
+    [activeSchedule, submitting, submitReview, items.length, onCompleteAll]
+  );
+
+  useEffect(() => {
+    if (!activeSchedule) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
       }
-    } catch (err) {
-      console.error('Failed to submit spaced repetition review:', err);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        gameAudio.playTap();
+        setRevealed((prev) => !prev);
+      } else if (!submitting) {
+        if (e.key === '1') {
+          e.preventDefault();
+          void handleRate('again');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          void handleRate('hard');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          void handleRate('good');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          void handleRate('easy');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSchedule, submitting, handleRate]);
 
   const handleSnooze = async () => {
     if (!activeSchedule || submitting) return;
@@ -219,18 +280,29 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
                 <span>核对核心解析</span>
               </>
             )}
+            <span className="hidden sm:inline text-[10px] font-mono opacity-65 ml-1">
+              [Space]
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => {
               gameAudio.playTap();
-              navigate(`/law/${activeSchedule.lawId}?page=1`);
+              navigate(
+                savedProgress
+                  ? `/law/${activeSchedule.lawId}?page=${savedProgress.pageIndex + 1}`
+                  : `/law/${activeSchedule.lawId}`
+              );
             }}
-            className="luxury-surface-btn min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold text-[#181411] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className="luxury-surface-btn min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold text-[#181411] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#8E5B13]" aria-hidden="true" />
-            <span>翻阅典藏全书</span>
+            <span>
+              {savedProgress
+                ? `续读第 ${savedProgress.pageIndex + 1} 页`
+                : '翻阅典藏全书'}
+            </span>
           </button>
 
           <button
@@ -289,12 +361,12 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
             评估本次回忆流畅度（自动演算下次最优复习间隔）
           </span>
           <span className="hidden sm:inline font-mono text-[11px]">
-            SM-2 Spaced Repetition
+            快捷键 Space 翻面 · 1–4 评级
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {previews.map((item) => (
+          {previews.map((item, idx) => (
             <button
               key={item.rating}
               type="button"
@@ -306,9 +378,14 @@ export const SpacedReviewDeck: React.FC<SpacedReviewDeckProps> = ({
                 <span className="text-xs sm:text-sm font-bold whitespace-nowrap">
                   {item.labelZh}
                 </span>
-                {item.rating === 'again' && (
-                  <RotateCcw className="w-3.5 h-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                )}
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  {item.rating === 'again' && (
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline text-[10px] font-mono opacity-60 tabular-nums">
+                    {idx + 1}
+                  </span>
+                </span>
               </div>
               <span className="text-[11px] font-mono font-semibold tabular-nums opacity-90 whitespace-nowrap">
                 {item.intervalLabel}

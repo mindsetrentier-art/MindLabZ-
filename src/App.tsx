@@ -38,7 +38,9 @@ import { BadgeUnlockedModal } from './components/profile/BadgeUnlockedModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { ReviewScheduleProvider } from './context/ReviewScheduleContext';
+import { GeoWeatherProvider } from './context/GeoWeatherContext';
 import { ReviewReminderToast } from './components/review/ReviewReminderToast';
+import { MapsWeatherPage } from './pages/MapsWeatherPage';
 
 const AppRoutes: React.FC = () => {
   const navigate = useNavigate();
@@ -57,6 +59,14 @@ const AppRoutes: React.FC = () => {
   } = useApp();
   const { showSetupModal, setShowSetupModal } = useBiometricLock();
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  // Case A Demo Key Quota Defense: Listen for gmp-quota-exceeded events
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Seamless 404 Recovery: Check for redirect query params or session storage from static hosting
   useEffect(() => {
@@ -74,6 +84,25 @@ const AppRoutes: React.FC = () => {
 
   return (
     <>
+      {gmpQuotaExceeded && (
+        <div
+          role="status"
+          className="sticky top-0 z-[70] w-full bg-amber-50 border-b border-amber-300 text-amber-950 px-4 py-2 text-xs font-medium flex items-center justify-between gap-3 shadow-xs"
+        >
+          <span>
+            Quota de démonstration Google Maps momentanément atteint. Les données météo de secours
+            restent disponibles.
+          </span>
+          <button
+            type="button"
+            onClick={() => setGmpQuotaExceeded(false)}
+            className="px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold cursor-pointer shrink-0"
+          >
+            Fermer
+          </button>
+        </div>
+      )}
+
       <AppShell>
         <ErrorBoundary
           key={location.pathname}
@@ -96,6 +125,8 @@ const AppRoutes: React.FC = () => {
             <Route path="/games" element={<GamesPage />} />
             <Route path="/brain-gym" element={<BrainGymPage />} />
             <Route path="/review" element={<ReviewSchedulePage />} />
+            <Route path="/maps-weather" element={<MapsWeatherPage />} />
+            <Route path="/weather" element={<MapsWeatherPage />} />
             <Route path="/game/:id" element={<GamePlayPage />} />
             <Route path="/quiz" element={<RapidQuizPage />} />
             <Route path="/challenge" element={<DailyChallengePage />} />
@@ -164,11 +195,13 @@ export default function App() {
       <ThemeColorProvider>
         <FontScaleProvider>
           <AppProvider>
-            <ReviewScheduleProvider>
-              <BiometricLockProvider>
-                <AppRoutes />
-              </BiometricLockProvider>
-            </ReviewScheduleProvider>
+            <GeoWeatherProvider>
+              <ReviewScheduleProvider>
+                <BiometricLockProvider>
+                  <AppRoutes />
+                </BiometricLockProvider>
+              </ReviewScheduleProvider>
+            </GeoWeatherProvider>
           </AppProvider>
         </FontScaleProvider>
       </ThemeColorProvider>

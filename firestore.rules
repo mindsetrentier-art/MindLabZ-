@@ -361,6 +361,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Pillar 2: Standalone Entity Validation Blueprint for SavedWeatherLocation
+    function isValidSavedWeatherLocation(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'name',
+          'formattedAddress',
+          'placeId',
+          'latitude',
+          'longitude',
+          'isPinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'name',
+          'formattedAddress',
+          'placeId',
+          'latitude',
+          'longitude',
+          'isPinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.formattedAddress is string && data.formattedAddress.size() <= 200
+        && data.placeId is string && data.placeId.size() <= 160
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Pillar 2: Standalone Entity Validation Blueprint for GameLeaderboardEntry
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll([
@@ -623,6 +662,18 @@ service cloud.firestore {
       ]);
     }
 
+    function isSavedLocationUpdateAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'name',
+        'formattedAddress',
+        'placeId',
+        'latitude',
+        'longitude',
+        'isPinned',
+        'updatedAt'
+      ]);
+    }
+
     // Collection: /users/{userId}
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -800,6 +851,32 @@ service cloud.firestore {
           && isLawReviewScheduleUpdateAction();
 
         allow delete: if isOwner(userId) && isValidId(lawId);
+      }
+
+      // Subcollection: /users/{userId}/savedLocations/{locationId}
+      match /savedLocations/{locationId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(locationId)
+          && incoming().id == locationId
+          && incoming().userId == userId
+          && isValidSavedWeatherLocation(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidSavedWeatherLocation(incoming())
+          && isOwner(userId)
+          && isValidId(locationId)
+          && incoming().id == locationId
+          && incoming().userId == userId
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isSavedLocationUpdateAction();
+
+        allow delete: if isOwner(userId) && isValidId(locationId);
       }
     }
 

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
   BellOff,
+  BellRing,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -11,8 +12,15 @@ import {
   Heart,
   Sparkles,
 } from 'lucide-react';
+import { useApp } from '../context/AppContext';
 import { useReviewSchedule } from '../context/ReviewScheduleContext';
 import { SpacedReviewDeck } from '../components/review/SpacedReviewDeck';
+import {
+  LAW_BOOK_TOTAL_PAGES,
+  LawPageBookmarkRecord,
+  findReadingProgressForLaw,
+} from '../utils/lawReadingBookmarkHelpers';
+import { subscribeToAllLawPageBookmarks } from '../services/lawReadingBookmarkService';
 import {
   classifyReviewDueStatus,
   formatIntervalDuration,
@@ -26,6 +34,7 @@ export const ReviewSchedulePage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const focusLawId = searchParams.get('focus');
+  const { firebaseUser } = useApp();
 
   const {
     schedules,
@@ -36,13 +45,24 @@ export const ReviewSchedulePage: React.FC = () => {
     reviewNowMs,
     browserPermission,
     browserNotificationsEnabled,
+    toastSnoozedUntilMs,
     requestBrowserNotifications,
     setBrowserNotificationsEnabled,
     toggleLawNotifications,
     snoozeLaw,
+    clearToastDismissal,
   } = useReviewSchedule();
 
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
+  const [pageBookmarks, setPageBookmarks] = useState<LawPageBookmarkRecord[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeToAllLawPageBookmarks(
+      firebaseUser?.uid,
+      (records) => setPageBookmarks(records)
+    );
+    return () => unsub();
+  }, [firebaseUser?.uid]);
 
   const totalReviewsCompleted = useMemo(
     () => schedules.reduce((sum, s) => sum + s.totalReviews, 0),
@@ -78,6 +98,8 @@ export const ReviewSchedulePage: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const isToastSnoozed = toastSnoozedUntilMs > reviewNowMs;
+
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-20 animate-fadeIn">
       {/* Header & Notification Control */}
@@ -93,9 +115,36 @@ export const ReviewSchedulePage: React.FC = () => {
             <p className="text-xs sm:text-sm text-[#57514A] leading-relaxed">
               基于 SM-2 艾宾浩斯记忆曲线算法，自动追踪每条已收藏定律的遗忘临界点。每次主动回忆评级都会实时演算下一次最佳复习时间并触发提醒。
             </p>
+            <div className="text-[11px] font-mono tabular-nums text-[#6E675F] flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
+              <span className="font-semibold text-[#8E5B13]">标准巩固节律</span>
+              <span aria-hidden="true">·</span>
+              <span>首轮激活</span>
+              <span aria-hidden="true">·</span>
+              <span>1 天</span>
+              <span aria-hidden="true">·</span>
+              <span>6 天</span>
+              <span aria-hidden="true">·</span>
+              <span>15 天+</span>
+              <span aria-hidden="true">·</span>
+              <span>长期巩固</span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isToastSnoozed && (
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playTap();
+                  clearToastDismissal();
+                }}
+                className="luxury-surface-btn min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold text-[#8E5B13] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BellRing className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>恢复提醒横幅</span>
+              </button>
+            )}
+
             {browserPermission !== 'unsupported' && (
               <button
                 type="button"
@@ -242,7 +291,7 @@ export const ReviewSchedulePage: React.FC = () => {
                       gameAudio.playTap();
                       setActiveTab(tab.key);
                     }}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       activeTab === tab.key
                         ? 'bg-[#181411] text-[#FAF8F5]'
                         : 'bg-[#FAF7F1] border border-stone-200 text-[#57514A] hover:text-[#181411]'
@@ -267,6 +316,13 @@ export const ReviewSchedulePage: React.FC = () => {
                     reviewNowMs
                   );
                   const isSnoozed = sched.snoozedUntilMs > reviewNowMs;
+                  const savedProg = findReadingProgressForLaw(
+                    pageBookmarks,
+                    sched.lawId
+                  );
+                  const bookHref = savedProg
+                    ? `/law/${sched.lawId}?page=${savedProg.pageIndex + 1}`
+                    : `/law/${sched.lawId}`;
 
                   return (
                     <div
@@ -320,6 +376,16 @@ export const ReviewSchedulePage: React.FC = () => {
                           <span className="text-[#6E675F]">
                             EF {sched.easeFactor.toFixed(2)}
                           </span>
+                          {savedProg && (
+                            <>
+                              <span className="text-stone-400" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="text-[#57514A]">
+                                已读 P.{savedProg.pageIndex + 1}/{LAW_BOOK_TOTAL_PAGES}
+                              </span>
+                            </>
+                          )}
                           {isSnoozed && (
                             <>
                               <span className="text-stone-400" aria-hidden="true">
@@ -346,7 +412,7 @@ export const ReviewSchedulePage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleFocusLawForReview(sched.lawId)}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                          className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                             status === 'due'
                               ? 'luxury-dark-btn'
                               : 'luxury-surface-btn text-[#181411]'
@@ -359,11 +425,13 @@ export const ReviewSchedulePage: React.FC = () => {
                           type="button"
                           onClick={() => {
                             gameAudio.playTap();
-                            navigate(`/law/${sched.lawId}?page=1`);
+                            navigate(bookHref);
                           }}
-                          className="luxury-surface-btn min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold text-[#181411] cursor-pointer whitespace-nowrap shrink-0"
+                          className="luxury-surface-btn min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold text-[#181411] cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
                         >
-                          打开书籍 →
+                          {savedProg
+                            ? `续读第 ${savedProg.pageIndex + 1} 页 →`
+                            : '打开书籍 →'}
                         </button>
 
                         {status === 'due' && (
@@ -373,11 +441,11 @@ export const ReviewSchedulePage: React.FC = () => {
                               gameAudio.playTap();
                               void snoozeLaw(sched.lawId, 2);
                             }}
-                            className="w-9 h-9 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#8E5B13] cursor-pointer"
+                            className="w-10 h-10 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#8E5B13] cursor-pointer"
                             title="暂缓 2 小时提醒"
                             aria-label={`暂缓《${sched.lawNameZh}》2小时提醒`}
                           >
-                            <Clock className="w-3.5 h-3.5" />
+                            <Clock className="w-4 h-4" />
                           </button>
                         )}
 
@@ -390,7 +458,7 @@ export const ReviewSchedulePage: React.FC = () => {
                               !sched.notificationsEnabled
                             );
                           }}
-                          className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                          className={`w-10 h-10 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                             sched.notificationsEnabled
                               ? 'border-[#C8933B]/40 bg-[#FAF4E8] text-[#8E5B13]'
                               : 'border-stone-200 bg-white text-stone-400 hover:text-stone-700'
@@ -408,9 +476,9 @@ export const ReviewSchedulePage: React.FC = () => {
                           }
                         >
                           {sched.notificationsEnabled ? (
-                            <Bell className="w-3.5 h-3.5" />
+                            <Bell className="w-4 h-4" />
                           ) : (
-                            <BellOff className="w-3.5 h-3.5" />
+                            <BellOff className="w-4 h-4" />
                           )}
                         </button>
                       </div>

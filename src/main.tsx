@@ -7,6 +7,21 @@ import { setupNetlifyBadgeRemover } from './utils/netlifyBadgeRemover';
 // Immediately initialize Netlify badge cleaner
 setupNetlifyBadgeRemover();
 
+// Google Maps Platform Demo Key Quota Defense (Case A):
+// Catch Maps JS API authentication/quota failures and console quota errors
+if (typeof window !== 'undefined') {
+  (window as any).gm_authFailure = () => {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  };
+  const origConsoleError = console.error;
+  console.error = (...args: any[]) => {
+    if (args.some((a) => /OverQuotaMapError|QuotaExceededError|OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED/i.test(String(a)))) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+    origConsoleError.apply(console, args);
+  };
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, BellOff, BookOpen, CalendarClock, Clock, ArrowRight } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
 import { useReviewSchedule } from '../../context/ReviewScheduleContext';
+import {
+  LawPageBookmarkRecord,
+  findReadingProgressForLaw,
+} from '../../utils/lawReadingBookmarkHelpers';
+import { subscribeToAllLawPageBookmarks } from '../../services/lawReadingBookmarkService';
 import { formatReviewCountdown } from '../../utils/lawSpacedRepetition';
 import { gameAudio } from '../../utils/gameAudio';
 
 export const ReviewNotificationBell: React.FC = () => {
   const navigate = useNavigate();
+  const { firebaseUser } = useApp();
   const {
     dueSchedules,
     eligibleNotificationSchedules,
@@ -21,7 +28,16 @@ export const ReviewNotificationBell: React.FC = () => {
   } = useReviewSchedule();
 
   const [open, setOpen] = useState(false);
+  const [pageBookmarks, setPageBookmarks] = useState<LawPageBookmarkRecord[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const unsub = subscribeToAllLawPageBookmarks(
+      firebaseUser?.uid,
+      (records) => setPageBookmarks(records)
+    );
+    return () => unsub();
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,7 +88,7 @@ export const ReviewNotificationBell: React.FC = () => {
             ? `间隔复习提醒：${dueCount} 条收藏定律已到达最优复习时间`
             : '间隔复习排期中心'
         }
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all btn-tactile cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900 ${
+        className={`min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-all btn-tactile cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900 ${
           dueCount > 0
             ? 'bg-[#FDF4E7] border-[#C8933B]/45 text-[#7A4B0C] hover:border-[#C8933B]'
             : 'luxury-surface-btn text-stone-700'
@@ -96,7 +112,7 @@ export const ReviewNotificationBell: React.FC = () => {
         <div
           role="dialog"
           aria-label="间隔重复复习提醒中心"
-          className="absolute right-0 mt-2 w-[320px] sm:w-[376px] rounded-2xl bg-[#FDFBF7] border border-stone-200 shadow-[0_20px_50px_-14px_rgba(24,20,17,0.22)] z-50 overflow-hidden animate-fadeIn"
+          className="absolute right-0 mt-2 w-[320px] sm:w-[392px] rounded-2xl bg-[#FDFBF7] border border-stone-200 shadow-[0_20px_50px_-14px_rgba(24,20,17,0.22)] z-50 overflow-hidden animate-fadeIn"
         >
           {/* Header */}
           <div className="px-4 py-3 border-b border-stone-200/80 flex items-center justify-between gap-2 bg-[#FAF6EE]">
@@ -118,7 +134,7 @@ export const ReviewNotificationBell: React.FC = () => {
                   gameAudio.playTap();
                   void snoozeAllEligible(2);
                 }}
-                className="px-2.5 py-1 rounded-lg border border-stone-300/80 bg-white text-[11px] font-semibold text-[#57514A] hover:text-[#181411] cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-3 py-1.5 rounded-lg border border-stone-300/80 bg-white text-[11px] font-semibold text-[#57514A] hover:text-[#181411] cursor-pointer whitespace-nowrap shrink-0"
               >
                 暂缓 2h
               </button>
@@ -140,6 +156,17 @@ export const ReviewNotificationBell: React.FC = () => {
             ) : (
               dueSchedules.slice(0, 5).map((item) => {
                 const isSnoozed = item.snoozedUntilMs > reviewNowMs;
+                const savedProgress = findReadingProgressForLaw(
+                  pageBookmarks,
+                  item.lawId
+                );
+                const bookTargetUrl = savedProgress
+                  ? `/law/${item.lawId}?page=${savedProgress.pageIndex + 1}`
+                  : `/law/${item.lawId}`;
+                const bookTitle = savedProgress
+                  ? `续读《${item.lawNameZh}》第 ${savedProgress.pageIndex + 1} 页`
+                  : `打开《${item.lawNameZh}》书页`;
+
                 return (
                   <div
                     key={item.lawId}
@@ -147,12 +174,18 @@ export const ReviewNotificationBell: React.FC = () => {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[11px] font-mono text-[#6E675F] tabular-nums flex items-center gap-1.5">
+                        <div className="text-[11px] font-mono text-[#6E675F] tabular-nums flex items-center gap-1.5 flex-wrap">
                           <span className="text-[#961D38] font-semibold">
                             {formatReviewCountdown(item.nextReviewAtMs, reviewNowMs)}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>{item.categoryZh}</span>
+                          {savedProgress && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>P.{savedProgress.pageIndex + 1}</span>
+                            </>
+                          )}
                           {isSnoozed && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -165,7 +198,7 @@ export const ReviewNotificationBell: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => {
@@ -173,7 +206,7 @@ export const ReviewNotificationBell: React.FC = () => {
                             setOpen(false);
                             navigate(`/review?focus=${encodeURIComponent(item.lawId)}`);
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#181411] text-[#FAF8F5] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#181411] text-[#FAF8F5] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                         >
                           复习
                         </button>
@@ -182,13 +215,13 @@ export const ReviewNotificationBell: React.FC = () => {
                           onClick={() => {
                             gameAudio.playTap();
                             setOpen(false);
-                            navigate(`/law/${item.lawId}?page=1`);
+                            navigate(bookTargetUrl);
                           }}
-                          className="w-7 h-7 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#181411] cursor-pointer"
-                          title="打开典藏书页"
-                          aria-label={`打开《${item.lawNameZh}》书页`}
+                          className="w-10 h-10 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#181411] cursor-pointer"
+                          title={bookTitle}
+                          aria-label={bookTitle}
                         >
-                          <BookOpen className="w-3.5 h-3.5" />
+                          <BookOpen className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -196,11 +229,11 @@ export const ReviewNotificationBell: React.FC = () => {
                             gameAudio.playTap();
                             void snoozeLaw(item.lawId, 2);
                           }}
-                          className="w-7 h-7 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#8E5B13] cursor-pointer"
+                          className="w-10 h-10 rounded-lg border border-stone-200 bg-white flex items-center justify-center text-[#57514A] hover:text-[#8E5B13] cursor-pointer"
                           title="暂缓 2 小时提醒"
                           aria-label={`暂缓《${item.lawNameZh}》2小时提醒`}
                         >
-                          <Clock className="w-3.5 h-3.5" />
+                          <Clock className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -211,12 +244,12 @@ export const ReviewNotificationBell: React.FC = () => {
           </div>
 
           {/* Footer: Browser Opt-In + Open Full Schedule */}
-          <div className="px-4 py-2.5 border-t border-stone-200/80 bg-[#FAF6EE] flex items-center justify-between gap-2">
+          <div className="px-4 py-2 border-t border-stone-200/80 bg-[#FAF6EE] flex items-center justify-between gap-2">
             {browserPermission !== 'unsupported' ? (
               <button
                 type="button"
                 onClick={handleToggleBrowserNotify}
-                className="text-[11px] font-medium text-[#57514A] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-1 text-[11px] font-medium text-[#57514A] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
                 {browserPermission === 'granted' && browserNotificationsEnabled ? (
                   <>
@@ -246,7 +279,7 @@ export const ReviewNotificationBell: React.FC = () => {
                 setOpen(false);
                 navigate('/review');
               }}
-              className="text-xs font-bold text-[#8E5B13] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-1 text-xs font-bold text-[#8E5B13] hover:text-[#181411] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>复习排期中心</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
