@@ -13,6 +13,7 @@ import {
 import { TrendingUp, Thermometer, Droplets, CloudRain } from 'lucide-react';
 import type { DailyForecastDay, HourlyForecastItem } from '../../types/mapsWeather';
 import { buildSevenDayWeatherTrend, type SevenDayTrendPoint } from '../../utils/weatherTrendHelpers';
+import { AnimatedWeatherIcon } from './AnimatedWeatherIcon';
 
 type TrendViewMode = 'combined' | 'temperature' | 'humidity';
 
@@ -39,15 +40,29 @@ const TrendTooltip: React.FC<CustomTooltipProps> = ({ active, payload }) => {
   if (!point) return null;
 
   return (
-    <div className="rounded-xl bg-white/95 backdrop-blur-xs border border-stone-200 px-3.5 py-2.5 shadow-md text-xs space-y-1.5 min-w-[188px]">
-      <div className="flex items-center justify-between gap-3 pb-1 border-b border-stone-100">
-        <span className="font-bold text-stone-900">{point.dayLabel}</span>
-        <span className="text-[11px] font-mono text-stone-500 tabular-nums">{point.shortDate}</span>
+    <div className="rounded-xl bg-white/95 backdrop-blur-xs border border-stone-200 px-3.5 py-2.5 shadow-md text-xs space-y-2 min-w-[205px]">
+      <div className="flex items-center justify-between gap-3 pb-1.5 border-b border-stone-100">
+        <div className="flex items-center gap-2 min-w-0">
+          <AnimatedWeatherIcon
+            weatherCode={point.weatherCode}
+            variant={point.weatherVariant}
+            conditionText={point.conditionText}
+            isDay
+            size="md"
+          />
+          <div className="min-w-0">
+            <span className="font-bold text-stone-900 block leading-tight">{point.dayLabel}</span>
+            {point.conditionText && (
+              <span className="text-[11px] text-stone-600 block truncate max-w-[130px]">
+                {point.conditionText}
+              </span>
+            )}
+          </div>
+        </div>
+        <span className="text-[11px] font-mono text-stone-500 tabular-nums shrink-0">
+          {point.shortDate}
+        </span>
       </div>
-
-      {point.conditionText && (
-        <p className="text-[11px] text-stone-600 truncate max-w-[200px]">{point.conditionText}</p>
-      )}
 
       <div className="space-y-1 tabular-nums">
         <div className="flex items-center justify-between gap-4">
@@ -147,16 +162,25 @@ export const SevenDayWeatherTrendChart: React.FC<SevenDayWeatherTrendChartProps>
     >
       {/* Header + Segmented View Selector */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-stone-200/70">
-        <div className="space-y-1">
-          <h2 className="text-base font-extrabold text-stone-900 flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-[#532CD8]" />
-            <span>Tendance température &amp; humidité ({summary.points.length} jours)</span>
-          </h2>
-          <p className="text-xs text-stone-500 flex flex-wrap items-center gap-1.5">
-            <span>{locationName}</span>
-            <span aria-hidden="true">·</span>
-            <span>Variations quotidiennes (°C / % HR)</span>
-          </p>
+        <div className="flex items-center gap-3">
+          <AnimatedWeatherIcon
+            weatherCode={summary.points[0].weatherCode}
+            variant={summary.points[0].weatherVariant}
+            conditionText={summary.points[0].conditionText}
+            isDay
+            size="md"
+          />
+          <div className="space-y-0.5">
+            <h2 className="text-base font-extrabold text-stone-900 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#532CD8]" />
+              <span>Tendance température &amp; humidité ({summary.points.length} jours)</span>
+            </h2>
+            <p className="text-xs text-stone-500 flex flex-wrap items-center gap-1.5">
+              <span>{locationName}</span>
+              <span aria-hidden="true">·</span>
+              <span>Variations quotidiennes (°C / % HR)</span>
+            </p>
+          </div>
         </div>
 
         <div

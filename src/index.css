@@ -1745,4 +1745,219 @@ body > div[style*="fixed"][style*="bottom"][class*="netlify"] {
   }
 }
 
+/* ========================================================
+   Custom Animated Weather Condition Icons (Compositor-Only)
+   ======================================================== */
+@keyframes weatherSunSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes weatherSunPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes weatherCloudDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(2.2px, -0.8px, 0);
+  }
+}
+
+@keyframes weatherCloudDriftReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-2px, 0.5px, 0);
+  }
+}
+
+@keyframes weatherRainDrop {
+  0% {
+    transform: translate3d(0, -3px, 0);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(-2px, 6px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes weatherSnowDrift {
+  0% {
+    transform: translate3d(-1px, -2px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  75% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(1.8px, 6px, 0) rotate(120deg);
+    opacity: 0;
+  }
+}
+
+@keyframes weatherLightningFlash {
+  0%, 72%, 100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  76% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  80% {
+    opacity: 0.25;
+    transform: scale(0.96);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes weatherMistSlide {
+  0%, 100% {
+    transform: translate3d(-1.8px, 0, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(2px, 0, 0);
+    opacity: 0.95;
+  }
+}
+
+@keyframes weatherStarTwinkle {
+  0%, 100% {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.weather-anim-sun-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherSunSpin 22s linear infinite;
+}
+
+.weather-anim-sun-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherSunPulse 3.6s ease-in-out infinite;
+}
+
+.weather-anim-cloud-front {
+  animation: weatherCloudDrift 4.4s ease-in-out infinite;
+}
+
+.weather-anim-cloud-back {
+  animation: weatherCloudDriftReverse 5.6s ease-in-out infinite;
+}
+
+.weather-anim-rain-1 {
+  animation: weatherRainDrop 1.05s linear infinite;
+}
+
+.weather-anim-rain-2 {
+  animation: weatherRainDrop 1.05s linear infinite 0.35s;
+}
+
+.weather-anim-rain-3 {
+  animation: weatherRainDrop 1.05s linear infinite 0.7s;
+}
+
+.weather-anim-snow-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherSnowDrift 2.2s ease-in-out infinite;
+}
+
+.weather-anim-snow-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherSnowDrift 2.2s ease-in-out infinite 0.75s;
+}
+
+.weather-anim-snow-3 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherSnowDrift 2.2s ease-in-out infinite 1.45s;
+}
+
+.weather-anim-lightning {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherLightningFlash 2.8s ease-in-out infinite;
+}
+
+.weather-anim-mist-1 {
+  animation: weatherMistSlide 3.4s ease-in-out infinite;
+}
+
+.weather-anim-mist-2 {
+  animation: weatherMistSlide 3.4s ease-in-out infinite 1.2s;
+}
+
+.weather-anim-star-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherStarTwinkle 2.6s ease-in-out infinite;
+}
+
+.weather-anim-star-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weatherStarTwinkle 2.6s ease-in-out infinite 1.1s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-anim-sun-rays,
+  .weather-anim-sun-core,
+  .weather-anim-cloud-front,
+  .weather-anim-cloud-back,
+  .weather-anim-rain-1,
+  .weather-anim-rain-2,
+  .weather-anim-rain-3,
+  .weather-anim-snow-1,
+  .weather-anim-snow-2,
+  .weather-anim-snow-3,
+  .weather-anim-lightning,
+  .weather-anim-mist-1,
+  .weather-anim-mist-2,
+  .weather-anim-star-1,
+  .weather-anim-star-2 {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+
 

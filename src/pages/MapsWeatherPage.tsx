@@ -26,12 +26,12 @@ import {
 import { useGeoWeather } from '../context/GeoWeatherContext';
 import { GoogleWeatherMap } from '../components/maps/GoogleWeatherMap';
 import { SevenDayWeatherTrendChart } from '../components/maps/SevenDayWeatherTrendChart';
+import { AnimatedWeatherIcon } from '../components/maps/AnimatedWeatherIcon';
 import {
   formatAlertSeverityFr,
   formatCardinalWindFr,
   formatMoonPhaseFr,
   getAqiVisuals,
-  getGoogleWeatherIconUrl,
   getPollenRiskVisuals,
   getWeatherVisuals,
   getWindDescription,
@@ -75,8 +75,6 @@ export const MapsWeatherPage: React.FC = () => {
   const activeHumidity = precisionCurrent?.humidity ?? weather?.humidity ?? null;
   const activeWind = precisionCurrent?.windSpeed ?? weather?.windSpeed ?? null;
   const weatherVis = getWeatherVisuals(activeWeatherCode, activeIsDay);
-  const CurrentIcon = weatherVis.icon;
-  const currentGoogleIconUrl = getGoogleWeatherIconUrl(precisionCurrent?.iconBaseUri);
 
   const isAlreadySaved = savedLocations.some(
     (loc) =>
@@ -308,15 +306,12 @@ export const MapsWeatherPage: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5 border-b border-stone-200/70">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-[#FAF7F1] border border-stone-200/90 flex items-center justify-center shrink-0">
-              {currentGoogleIconUrl ? (
-                <img
-                  src={currentGoogleIconUrl}
-                  alt={precisionCurrent?.conditionText || weatherVis.labelFr}
-                  className="w-11 h-11 object-contain"
-                />
-              ) : (
-                <CurrentIcon className={`w-9 h-9 ${weatherVis.color}`} />
-              )}
+              <AnimatedWeatherIcon
+                weatherCode={activeWeatherCode}
+                isDay={activeIsDay}
+                conditionText={precisionCurrent?.conditionText || weatherVis.labelFr}
+                size="xl"
+              />
             </div>
             <div>
               <div className="flex items-baseline gap-3">
@@ -434,8 +429,6 @@ export const MapsWeatherPage: React.FC = () => {
             <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar">
               {hourlyForecast.map((h, idx) => {
                 const hVis = getWeatherVisuals(h.weatherCode, h.isDay);
-                const HIcon = hVis.icon;
-                const gIcon = getGoogleWeatherIconUrl(h.iconBaseUri);
                 return (
                   <div
                     key={`${h.startTime}_${idx}`}
@@ -448,16 +441,13 @@ export const MapsWeatherPage: React.FC = () => {
                     <span className="text-xs font-bold text-stone-800 tabular-nums">
                       {idx === 0 ? 'Maint.' : h.hourLabel}
                     </span>
-                    <div className="my-2">
-                      {gIcon ? (
-                        <img
-                          src={gIcon}
-                          alt={h.conditionText || hVis.shortLabelFr}
-                          className="w-7 h-7 object-contain mx-auto"
-                        />
-                      ) : (
-                        <HIcon className={`w-6 h-6 ${hVis.color}`} />
-                      )}
+                    <div className="my-2 flex items-center justify-center">
+                      <AnimatedWeatherIcon
+                        weatherCode={h.weatherCode}
+                        isDay={h.isDay}
+                        conditionText={h.conditionText || hVis.shortLabelFr}
+                        size="md"
+                      />
                     </div>
                     <span className="text-sm font-black text-stone-950 tabular-nums">
                       {Math.round(h.temperature)}°
@@ -515,8 +505,6 @@ export const MapsWeatherPage: React.FC = () => {
         <div className="divide-y divide-stone-100">
           {dailyForecast.map((day, idx) => {
             const dVis = getWeatherVisuals(day.weatherCode, true);
-            const DIcon = dVis.icon;
-            const gIcon = getGoogleWeatherIconUrl(day.iconBaseUri);
             return (
               <div
                 key={`${day.date}_${idx}`}
@@ -528,15 +516,12 @@ export const MapsWeatherPage: React.FC = () => {
                 </div>
 
                 <div className="col-span-4 sm:col-span-4 flex items-center gap-2">
-                  {gIcon ? (
-                    <img
-                      src={gIcon}
-                      alt={day.conditionText || dVis.shortLabelFr}
-                      className="w-6 h-6 object-contain shrink-0"
-                    />
-                  ) : (
-                    <DIcon className={`w-5 h-5 shrink-0 ${dVis.color}`} />
-                  )}
+                  <AnimatedWeatherIcon
+                    weatherCode={day.weatherCode}
+                    isDay
+                    conditionText={day.conditionText || dVis.shortLabelFr}
+                    size="sm"
+                  />
                   <div className="min-w-0">
                     <p className="font-semibold text-stone-800 truncate">
                       {day.conditionText || dVis.shortLabelFr}

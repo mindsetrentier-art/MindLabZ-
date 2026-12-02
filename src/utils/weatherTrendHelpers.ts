@@ -1,4 +1,16 @@
 import type { DailyForecastDay, HourlyForecastItem } from '../types/mapsWeather';
+import { getWeatherVisuals, mapGoogleConditionToWmoCode } from './mapsWeatherHelpers';
+
+export type WeatherIconVariant =
+  | 'sunny'
+  | 'clear-night'
+  | 'partly-cloudy'
+  | 'partly-cloudy-night'
+  | 'cloudy'
+  | 'fog'
+  | 'rain'
+  | 'snow'
+  | 'storm';
 
 export interface SevenDayTrendPoint {
   date: string;
@@ -10,6 +22,8 @@ export interface SevenDayTrendPoint {
   tempAvg: number;
   humidity: number | null;
   precipitationProbability: number;
+  weatherCode: number;
+  weatherVariant: WeatherIconVariant;
   conditionText: string;
 }
 
@@ -23,6 +37,32 @@ export interface SevenDayTrendSummary {
   humidityMin: number | null;
   humidityMax: number | null;
   tempSpread: number;
+}
+
+/**
+ * Resolves a semantic animated icon variant from fetched WMO weather code,
+ * daytime flag, and optional condition string/type.
+ */
+export function resolveWeatherIconVariant(
+  weatherCode?: number | null,
+  isDay = true,
+  conditionHint?: string | null
+): WeatherIconVariant {
+  let code = typeof weatherCode === 'number' && Number.isFinite(weatherCode) ? weatherCode : 1;
+
+  if (conditionHint && (weatherCode === null || weatherCode === undefined)) {
+    code = mapGoogleConditionToWmoCode(conditionHint);
+  }
+
+  if (code >= 95) return 'storm';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
+  if (code === 45 || code === 48) return 'fog';
+  if (code === 3) return 'cloudy';
+  if (code === 1 || code === 2) return isDay ? 'partly-cloudy' : 'partly-cloudy-night';
+  if (code === 0) return isDay ? 'sunny' : 'clear-night';
+
+  return isDay ? 'partly-cloudy' : 'partly-cloudy-night';
 }
 
 function clampHumidity(value: number): number {
@@ -100,6 +140,12 @@ export function buildSevenDayWeatherTrend(
       humidity = clampHumidity(currentHumidity);
     }
 
+    const weatherCode =
+      typeof day.weatherCode === 'number' && Number.isFinite(day.weatherCode)
+        ? day.weatherCode
+        : 1;
+    const visuals = getWeatherVisuals(weatherCode, true);
+
     return {
       date: day.date,
       axisLabel: formatAxisLabel(day, idx),
@@ -110,7 +156,9 @@ export function buildSevenDayWeatherTrend(
       tempAvg,
       humidity,
       precipitationProbability: Math.round(Number(day.precipitationProbability ?? 0)),
-      conditionText: day.conditionText || '',
+      weatherCode,
+      weatherVariant: resolveWeatherIconVariant(weatherCode, true, day.conditionText),
+      conditionText: day.conditionText || visuals.shortLabelFr,
     };
   });
 
