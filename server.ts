@@ -1648,6 +1648,81 @@ ${classicCatalogText}
     return `${y}-${m}-${d}`;
   }
 
+  function alertSeverityWeight(severity?: string): number {
+    const s = String(severity || "").toUpperCase();
+    if (s === "EXTREME") return 4;
+    if (s === "SEVERE") return 3;
+    if (s === "MODERATE") return 2;
+    if (s === "MINOR") return 1;
+    return 0;
+  }
+
+  function normalizeGooglePublicAlerts(rawAlerts: any): any[] {
+    if (!Array.isArray(rawAlerts)) return [];
+    return rawAlerts
+      .map((a: any) => ({
+        alertId: a.alertId || `${a.eventType || "ALERT"}_${a.startTime || Date.now()}`,
+        title: a.alertTitle?.text || a.eventType || "Alerte météorologique",
+        eventType: a.eventType || "WEATHER_ALERT",
+        areaName: a.areaName || "",
+        description: a.description || "",
+        severity: a.severity || "UNKNOWN",
+        urgency: a.urgency || "UNKNOWN",
+        certainty: a.certainty || "UNKNOWN",
+        instruction: Array.isArray(a.instruction) ? a.instruction : [],
+        startTime: a.startTime || null,
+        expirationTime: a.expirationTime || null,
+        dataSource: {
+          publisher: a.dataSource?.publisher || "Autorité Météo",
+          name: a.dataSource?.name || a.dataSource?.publisher || "Service Météorologique Officiel",
+          authorityUri: a.dataSource?.authorityUri || "https://weather.google.com/",
+        },
+      }))
+      .sort((a, b) => alertSeverityWeight(b.severity) - alertSeverityWeight(a.severity));
+  }
+
+  app.get("/api/maps/alerts", async (req, res) => {
+    const lat = Number(req.query.latitude ?? req.query.lat);
+    const lon = Number(req.query.longitude ?? req.query.lng ?? req.query.lon);
+    const languageCode =
+      typeof req.query.languageCode === "string" && req.query.languageCode.trim()
+        ? req.query.languageCode.trim()
+        : "fr";
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return res.status(400).json({ error: "Valid latitude and longitude are required" });
+    }
+
+    const apiKey = getGoogleMapsApiKey();
+    if (!apiKey) {
+      return res.json({
+        alerts: [],
+        provider: "unavailable",
+        checkedAt: new Date().toISOString(),
+        quotaExceeded: false,
+      });
+    }
+
+    const gAlertsRes = await gmpFetchJson(
+      `https://weather.googleapis.com/v1/publicAlerts:lookup?key=${encodeURIComponent(
+        apiKey
+      )}&location.latitude=${lat}&location.longitude=${lon}&languageCode=${encodeURIComponent(
+        languageCode
+      )}`
+    );
+
+    const alerts = gAlertsRes.ok
+      ? normalizeGooglePublicAlerts(gAlertsRes.data?.weatherAlerts)
+      : [];
+
+    return res.json({
+      alerts,
+      provider: gAlertsRes.ok ? "google-weather-alerts" : "fallback-empty",
+      checkedAt: new Date().toISOString(),
+      quotaExceeded: Boolean(gAlertsRes.quotaExceeded),
+    });
+  });
+
   app.post("/api/maps/geolocate", async (req, res) => {
     const apiKey = getGoogleMapsApiKey();
     let quotaExceeded = false;
@@ -2224,29 +2299,9 @@ ${classicCatalogText}
       }
 
       // 4. Build Real-Time Public Weather Alerts (Google Public Alerts API)
-      const alertsList: any[] = [];
-      if (gAlertsRes?.ok && Array.isArray(gAlertsRes.data?.weatherAlerts)) {
-        for (const a of gAlertsRes.data.weatherAlerts) {
-          alertsList.push({
-            alertId: a.alertId || `${a.eventType || "ALERT"}_${a.startTime || Date.now()}`,
-            title: a.alertTitle?.text || a.eventType || "Alerte météorologique",
-            eventType: a.eventType || "WEATHER_ALERT",
-            areaName: a.areaName || "",
-            description: a.description || "",
-            severity: a.severity || "UNKNOWN",
-            urgency: a.urgency || "UNKNOWN",
-            certainty: a.certainty || "UNKNOWN",
-            instruction: Array.isArray(a.instruction) ? a.instruction : [],
-            startTime: a.startTime || null,
-            expirationTime: a.expirationTime || null,
-            dataSource: {
-              publisher: a.dataSource?.publisher || "Autorité Météo",
-              name: a.dataSource?.name || a.dataSource?.publisher || "Service Météorologique Officiel",
-              authorityUri: a.dataSource?.authorityUri || "https://weather.google.com/",
-            },
-          });
-        }
-      }
+      const alertsList: any[] = gAlertsRes?.ok
+        ? normalizeGooglePublicAlerts(gAlertsRes.data?.weatherAlerts)
+        : [];
 
       // 5. Air Quality (Google Air Quality API + Open-Meteo merge)
       const gAir = gAirRes?.ok ? gAirRes.data : null;

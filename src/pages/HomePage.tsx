@@ -74,6 +74,7 @@ import {
   classifyReviewDueStatus,
   formatReviewCountdown,
 } from '../utils/lawSpacedRepetition';
+import { WeatherMoodCard } from '../components/maps/WeatherMoodCard';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -472,8 +473,24 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Quad Artistic Pavilions (四大艺术研习展翼) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
+      {/* 2. Curatorial Pavilions & Compact Weather Mood Strip */}
+      <section className="space-y-5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1 pb-1">
+            <span className="editorial-kicker text-[10px] text-[#8E5B13] tracking-wider block">
+              ATELIER PAVILIONS · 四大艺术研习展翼
+            </span>
+            <h2 className="font-serif-editorial text-xl sm:text-2xl font-bold text-[#181411] tracking-tight">
+              心智研习与感知空间
+            </h2>
+            <p className="text-xs text-[#57514A]">
+              从觉察手记到认知竞技，顺应此刻气候与心境开启专注练习。
+            </p>
+          </div>
+          <WeatherMoodCard className="w-full md:w-[360px] lg:w-[390px] shrink-0" />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
         {/* Pavilion 1: Metacognition Atelier (心智手记) */}
         <div
           onClick={() => {
@@ -638,6 +655,7 @@ export const HomePage: React.FC = () => {
             <span>进入竞技舞台</span>
             <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
           </div>
+        </div>
         </div>
       </section>
 

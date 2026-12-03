@@ -24,12 +24,15 @@ import {
   dispatchGmpQuotaExceededIfNeeded,
   getAqiVisuals,
   getPollenRiskVisuals,
+  sortWeatherAlertsByPriority,
 } from '../utils/mapsWeatherHelpers';
 import {
   removeSavedWeatherLocation,
   saveWeatherLocation,
   subscribeToSavedLocations,
 } from '../services/savedLocationsService';
+
+const REALTIME_ALERTS_POLL_INTERVAL_MS = 180_000;
 
 interface GeoWeatherContextValue {
   geoState: GeoPositionState;
@@ -41,6 +44,9 @@ interface GeoWeatherContextValue {
   hourlyForecast: HourlyForecastItem[];
   dailyForecast: DailyForecastDay[];
   weatherAlerts: WeatherAlertItem[];
+  isLoadingAlerts: boolean;
+  alertsLastUpdated: Date | null;
+  alertsError: string | null;
   airQuality: AirQualityInfo | null;
   pollen: PollenInfo | null;
   mapsSummary: string | null;
@@ -49,6 +55,7 @@ interface GeoWeatherContextValue {
   providersUsed: string[];
   savedLocations: SavedWeatherLocation[];
   refreshDeviceGps: (includeMapsGrounding?: boolean) => void;
+  fetchWeatherAlerts: (lat?: number, lon?: number) => Promise<WeatherAlertItem[]>;
   inspectCoordinates: (
     lat: number,
     lng: number,
@@ -97,6 +104,9 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [hourlyForecast, setHourlyForecast] = useState<HourlyForecastItem[]>([]);
   const [dailyForecast, setDailyForecast] = useState<DailyForecastDay[]>([]);
   const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlertItem[]>([]);
+  const [isLoadingAlerts, setIsLoadingAlerts] = useState<boolean>(false);
+  const [alertsLastUpdated, setAlertsLastUpdated] = useState<Date | null>(null);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
   const [airQuality, setAirQuality] = useState<AirQualityInfo | null>(null);
   const [pollen, setPollen] = useState<PollenInfo | null>(null);
   const [mapsSummary, setMapsSummary] = useState<string | null>(null);
@@ -108,10 +118,18 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const watchIdRef = useRef<number | null>(null);
   const lastFetchedCoordsRef = useRef<string>('');
   const isTrackingDeviceRef = useRef<boolean>(true);
+  const latestCoordsRef = useRef<{ lat: number; lon: number }>({
+    lat: 48.8566,
+    lon: 2.3522,
+  });
 
   useEffect(() => {
     isTrackingDeviceRef.current = isTrackingDeviceGps;
   }, [isTrackingDeviceGps]);
+
+  useEffect(() => {
+    latestCoordsRef.current = { lat: geoState.latitude, lon: geoState.longitude };
+  }, [geoState.latitude, geoState.longitude]);
 
   useEffect(() => {
     const unsub = subscribeToSavedLocations(firebaseUser?.uid, (locs) => {
@@ -270,10 +288,12 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
 
           if (Array.isArray(data.precision?.alerts)) {
-            setWeatherAlerts(data.precision.alerts);
+            setWeatherAlerts(sortWeatherAlertsByPriority(data.precision.alerts));
           } else {
             setWeatherAlerts([]);
           }
+          setAlertsLastUpdated(new Date());
+          setAlertsError(null);
 
           if (data.airQuality) {
             const eAqi = Math.round(Number(data.airQuality.european_aqi ?? 25));
@@ -556,6 +576,45 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [fetchTelemetryForCoords]
   );
 
+  const fetchWeatherAlerts = useCallback(
+    async (lat?: number, lon?: number): Promise<WeatherAlertItem[]> => {
+      const targetLat =
+        typeof lat === 'number' && Number.isFinite(lat) ? lat : latestCoordsRef.current.lat;
+      const targetLon =
+        typeof lon === 'number' && Number.isFinite(lon) ? lon : latestCoordsRef.current.lon;
+
+      setIsLoadingAlerts(true);
+      setAlertsError(null);
+
+      try {
+        const res = await fetch(
+          `/api/maps/alerts?latitude=${encodeURIComponent(
+            String(targetLat)
+          )}&longitude=${encodeURIComponent(String(targetLon))}&languageCode=fr`
+        );
+        const data = res.ok ? await res.json() : null;
+        dispatchGmpQuotaExceededIfNeeded(data, res.status);
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const sorted = Array.isArray(data?.alerts)
+          ? sortWeatherAlertsByPriority(data.alerts)
+          : [];
+        setWeatherAlerts(sorted);
+        setAlertsLastUpdated(new Date());
+        return sorted;
+      } catch {
+        setAlertsError('Actualisation des alertes momentanément indisponible');
+        return [];
+      } finally {
+        setIsLoadingAlerts(false);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     startDeviceGpsTracking(false);
     return () => {
@@ -564,6 +623,21 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     };
   }, [startDeviceGpsTracking]);
+
+  // Real-time background polling for active weather alerts on the selected coordinates
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (geoState.source === 'initializing') {
+        return;
+      }
+      void fetchWeatherAlerts(latestCoordsRef.current.lat, latestCoordsRef.current.lon);
+    }, REALTIME_ALERTS_POLL_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [fetchWeatherAlerts, geoState.source]);
 
   const inspectCoordinates = useCallback(
     async (
@@ -661,6 +735,9 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         hourlyForecast,
         dailyForecast,
         weatherAlerts,
+        isLoadingAlerts,
+        alertsLastUpdated,
+        alertsError,
         airQuality,
         pollen,
         mapsSummary,
@@ -669,6 +746,7 @@ export const GeoWeatherProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         providersUsed,
         savedLocations,
         refreshDeviceGps: startDeviceGpsTracking,
+        fetchWeatherAlerts,
         inspectCoordinates,
         searchAddressAndInspect,
         saveCurrentLocation,

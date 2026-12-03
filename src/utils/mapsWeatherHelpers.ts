@@ -340,6 +340,8 @@ export function getGoogleWeatherIconUrl(iconBaseUri?: string | null): string | n
   return `${iconBaseUri}.svg`;
 }
 
+import type { WeatherAlertItem } from '../types/mapsWeather';
+
 export function formatAlertSeverityFr(severity?: string | null): {
   label: string;
   classes: string;
@@ -369,6 +371,72 @@ export function formatAlertSeverityFr(severity?: string | null): {
   };
 }
 
+export function getAlertPriorityWeight(severity?: string | null): number {
+  const s = String(severity || '').toUpperCase();
+  if (s === 'EXTREME') return 4;
+  if (s === 'SEVERE') return 3;
+  if (s === 'MODERATE') return 2;
+  if (s === 'MINOR') return 1;
+  return 0;
+}
+
+export function sortWeatherAlertsByPriority(alerts: WeatherAlertItem[]): WeatherAlertItem[] {
+  if (!Array.isArray(alerts) || alerts.length === 0) return [];
+  return [...alerts].sort((a, b) => {
+    const diff = getAlertPriorityWeight(b.severity) - getAlertPriorityWeight(a.severity);
+    if (diff !== 0) return diff;
+    const expA = a.expirationTime ? new Date(a.expirationTime).getTime() : Number.MAX_SAFE_INTEGER;
+    const expB = b.expirationTime ? new Date(b.expirationTime).getTime() : Number.MAX_SAFE_INTEGER;
+    return expA - expB;
+  });
+}
+
+export function buildAlertsFingerprint(alerts: WeatherAlertItem[]): string {
+  if (!Array.isArray(alerts) || alerts.length === 0) return '';
+  return sortWeatherAlertsByPriority(alerts)
+    .map((a) => `${a.alertId}:${a.severity}:${a.expirationTime || ''}`)
+    .join('|');
+}
+
+export function getAlertBannerVisuals(severity?: string | null): {
+  priorityLabel: string;
+  surfaceClasses: string;
+  dividerClass: string;
+  iconColor: string;
+  accentTextColor: string;
+  buttonHoverClass: string;
+} {
+  const s = String(severity || '').toUpperCase();
+  if (s === 'EXTREME' || s === 'SEVERE') {
+    return {
+      priorityLabel: s === 'EXTREME' ? 'Priorité critique' : 'Haute priorité',
+      surfaceClasses: 'bg-rose-50/90 border-rose-200/90 text-rose-950',
+      dividerClass: 'border-rose-200/75',
+      iconColor: 'text-rose-700',
+      accentTextColor: 'text-rose-800',
+      buttonHoverClass: 'hover:bg-rose-100/80 text-rose-900',
+    };
+  }
+  if (s === 'MODERATE') {
+    return {
+      priorityLabel: 'Vigilance active',
+      surfaceClasses: 'bg-amber-50/90 border-amber-200/90 text-amber-950',
+      dividerClass: 'border-amber-200/75',
+      iconColor: 'text-amber-700',
+      accentTextColor: 'text-amber-900',
+      buttonHoverClass: 'hover:bg-amber-100/80 text-amber-900',
+    };
+  }
+  return {
+    priorityLabel: 'Bulletin météo',
+    surfaceClasses: 'bg-sky-50/90 border-sky-200/90 text-sky-950',
+    dividerClass: 'border-sky-200/75',
+    iconColor: 'text-sky-700',
+    accentTextColor: 'text-sky-900',
+    buttonHoverClass: 'hover:bg-sky-100/80 text-sky-900',
+  };
+}
+
 export function dispatchGmpQuotaExceededIfNeeded(payload: any, httpStatus?: number): boolean {
   const isQuotaHttp = httpStatus === 429;
   const isQuotaBody = Boolean(payload?.quotaExceeded);
@@ -380,3 +448,117 @@ export function dispatchGmpQuotaExceededIfNeeded(payload: any, httpStatus?: numb
   }
   return false;
 }
+
+export interface WeatherMoodSummary {
+  moodTitle: string;
+  moodSubtitle: string;
+  atmosphereWash: string;
+  accentBorder: string;
+  accentText: string;
+}
+
+export function getWeatherMoodSummary(
+  weatherCode: number,
+  temperature: number | null,
+  isDay = true
+): WeatherMoodSummary {
+  const isCold = typeof temperature === 'number' && temperature <= 8;
+  const isWarm = typeof temperature === 'number' && temperature >= 26;
+
+  if (weatherCode >= 95) {
+    return {
+      moodTitle: 'Énergie électrique',
+      moodSubtitle: 'Ciel orageux · Idéal pour canaliser l’attention et rester ancré.',
+      atmosphereWash: 'from-violet-50/90 via-[#FAF7F1] to-white',
+      accentBorder: 'border-violet-200/80 hover:border-violet-300',
+      accentText: 'text-violet-800',
+    };
+  }
+
+  if ((weatherCode >= 51 && weatherCode <= 67) || (weatherCode >= 80 && weatherCode <= 82)) {
+    return {
+      moodTitle: 'Calme introspectif',
+      moodSubtitle: 'Averses douces · Moment propice à la lecture profonde et au recul.',
+      atmosphereWash: 'from-sky-50/90 via-[#FAF7F1] to-white',
+      accentBorder: 'border-sky-200/80 hover:border-sky-300',
+      accentText: 'text-sky-800',
+    };
+  }
+
+  if ((weatherCode >= 71 && weatherCode <= 77) || weatherCode === 85 || weatherCode === 86) {
+    return {
+      moodTitle: 'Quiétude cristalline',
+      moodSubtitle: 'Air hivernal · Atmosphère apaisée pour clarifier vos pensées.',
+      atmosphereWash: 'from-cyan-50/90 via-[#FAF7F1] to-white',
+      accentBorder: 'border-cyan-200/80 hover:border-cyan-300',
+      accentText: 'text-cyan-800',
+    };
+  }
+
+  if (weatherCode === 45 || weatherCode === 48) {
+    return {
+      moodTitle: 'Sérénité feutrée',
+      moodSubtitle: 'Brume légère · Avancez avec lenteur et lucidité.',
+      atmosphereWash: 'from-stone-100/90 via-[#FAF7F1] to-white',
+      accentBorder: 'border-stone-300/80 hover:border-stone-400',
+      accentText: 'text-stone-700',
+    };
+  }
+
+  if (weatherCode === 3) {
+    return {
+      moodTitle: 'Concentration posée',
+      moodSubtitle: 'Lumière diffuse · Sans éblouissement pour un travail mental fluide.',
+      atmosphereWash: 'from-slate-100/85 via-[#FAF7F1] to-white',
+      accentBorder: 'border-slate-200/90 hover:border-slate-300',
+      accentText: 'text-slate-700',
+    };
+  }
+
+  if (!isDay) {
+    return {
+      moodTitle: 'Clarté nocturne',
+      moodSubtitle: 'Nuit calme · Période idéale pour consolider la mémoire.',
+      atmosphereWash: 'from-indigo-50/85 via-[#FAF7F1] to-white',
+      accentBorder: 'border-indigo-200/80 hover:border-indigo-300',
+      accentText: 'text-indigo-800',
+    };
+  }
+
+  if (weatherCode === 0 || weatherCode === 1) {
+    if (isWarm) {
+      return {
+        moodTitle: 'Rayonnement vif',
+        moodSubtitle: 'Chaleur solaire · Privilégiez les sessions courtes et hydratées.',
+        atmosphereWash: 'from-amber-50/95 via-[#FAF7F1] to-white',
+        accentBorder: 'border-amber-200/90 hover:border-amber-300',
+        accentText: 'text-amber-800',
+      };
+    }
+    if (isCold) {
+      return {
+        moodTitle: 'Lucidité fraîche',
+        moodSubtitle: 'Soleil vif et air frais · Éveil cognitif optimal dès maintenant.',
+        atmosphereWash: 'from-amber-50/80 via-[#FAF7F1] to-white',
+        accentBorder: 'border-amber-200/80 hover:border-amber-300',
+        accentText: 'text-amber-800',
+      };
+    }
+    return {
+      moodTitle: 'Clarté solaire',
+      moodSubtitle: 'Lumière claire · Élan positif pour vos objectifs du jour.',
+      atmosphereWash: 'from-amber-50/90 via-[#FAF7F1] to-white',
+      accentBorder: 'border-amber-200/85 hover:border-amber-300',
+      accentText: 'text-amber-800',
+    };
+  }
+
+  return {
+    moodTitle: isCold ? 'Élan vivifiant' : 'Équilibre tempéré',
+    moodSubtitle: 'Éclaircies douces · Rythme serein entre focus et respiration.',
+    atmosphereWash: 'from-amber-50/65 via-[#FAF7F1] to-white',
+    accentBorder: 'border-stone-200/90 hover:border-amber-300/80',
+    accentText: 'text-amber-800',
+  };
+}
+

@@ -12,7 +12,6 @@ import {
   Sunset,
   Moon,
   Thermometer,
-  AlertTriangle,
   ExternalLink,
   Bookmark,
   Trash2,
@@ -27,8 +26,8 @@ import { useGeoWeather } from '../context/GeoWeatherContext';
 import { GoogleWeatherMap } from '../components/maps/GoogleWeatherMap';
 import { SevenDayWeatherTrendChart } from '../components/maps/SevenDayWeatherTrendChart';
 import { AnimatedWeatherIcon } from '../components/maps/AnimatedWeatherIcon';
+import { WeatherAlertsBanner } from '../components/maps/WeatherAlertsBanner';
 import {
-  formatAlertSeverityFr,
   formatCardinalWindFr,
   formatMoonPhaseFr,
   getAqiVisuals,
@@ -54,11 +53,15 @@ export const MapsWeatherPage: React.FC = () => {
     hourlyForecast,
     dailyForecast,
     weatherAlerts,
+    isLoadingAlerts,
+    alertsLastUpdated,
+    alertsError,
     airQuality,
     pollen,
     providersUsed,
     savedLocations,
     refreshDeviceGps,
+    fetchWeatherAlerts,
     inspectCoordinates,
     searchAddressAndInspect,
     saveCurrentLocation,
@@ -90,6 +93,16 @@ export const MapsWeatherPage: React.FC = () => {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-16 animate-fadeIn">
+      {/* Subtle High-Priority Real-Time Weather Alerts Banner */}
+      <WeatherAlertsBanner
+        alerts={weatherAlerts}
+        locationLabel={geoState.city || geoState.placeName}
+        isLoading={isLoadingAlerts}
+        lastUpdated={alertsLastUpdated}
+        errorMessage={alertsError}
+        onRefreshAlerts={() => fetchWeatherAlerts(geoState.latitude, geoState.longitude)}
+      />
+
       {/* Top Station Bar */}
       <section className="rounded-2xl bg-[#FAF7F1] border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200/80">
@@ -235,71 +248,6 @@ export const MapsWeatherPage: React.FC = () => {
           onRequestDeviceGps={() => refreshDeviceGps(true)}
         />
       </section>
-
-      {/* Real-Time Public Weather Alerts (with mandatory dataSource attribution!) */}
-      {weatherAlerts.length > 0 && (
-        <section className="space-y-3">
-          {weatherAlerts.map((alert) => {
-            const sev = formatAlertSeverityFr(alert.severity);
-            return (
-              <div
-                key={alert.alertId}
-                className="rounded-2xl bg-white border border-amber-300 p-5 shadow-xs space-y-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-                    <h2 className="text-sm sm:text-base font-extrabold text-stone-950">
-                      {alert.title}
-                    </h2>
-                  </div>
-                  <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${sev.classes}`}>
-                    {sev.label}
-                  </span>
-                </div>
-
-                {alert.areaName && (
-                  <p className="text-xs font-semibold text-stone-700">
-                    Zone concernée : {alert.areaName}
-                  </p>
-                )}
-
-                {alert.description && (
-                  <p className="text-xs text-stone-600 leading-relaxed">{alert.description}</p>
-                )}
-
-                {alert.instruction.length > 0 && (
-                  <ul className="list-disc pl-5 text-xs text-stone-700 space-y-1">
-                    {alert.instruction.map((inst, i) => (
-                      <li key={i}>{inst}</li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
-                  <span>
-                    Source officielle :{' '}
-                    <a
-                      href={alert.dataSource.authorityUri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold text-[#532CD8] hover:underline inline-flex items-center gap-1"
-                    >
-                      <span>{alert.dataSource.name}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </span>
-                  {alert.expirationTime && (
-                    <span className="tabular-nums">
-                      Fin estimée : {formatShortTime(alert.expirationTime)}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </section>
-      )}
 
       {/* Current Weather Conditions Hero + Atmospheric Metrics */}
       <section className="rounded-2xl bg-white border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-5">
